@@ -10,9 +10,14 @@ import * as cheerio from 'cheerio';
 import { GoogleGenAI } from '@google/genai';
 import {
   checkLocalVideoTools,
+  fetchReelMetadataOnly,
   processReelUrlLocally,
   processUploadedVideoLocally,
 } from './videoPipeline';
+import {
+  captionLooksLikeRecipe,
+  extractWebsiteUrlsFromCaption,
+} from './src/utils/captionLinks';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -307,6 +312,121 @@ async function fetchWithTimeout(url: string, headers: Record<string, string>, ms
 }
 
 // --- Route 1: 0-Token Public Metadata & schema.org/Recipe Scraper ---
+// Shared blog recipe fetcher (minimal headers bypass Cloudflare fake-browser-header blocks, plus WP REST API fallback)
+async function tryFetchRecipeBlog(
+  safeUrl: URL,
+  minimalHeaders: Record<string, string>,
+  desktopHeaders: Record<string, string>,
+  safariHeaders: Record<string, string>
+): Promise<{ parsedBlog: ReturnType<typeof parseRecipeFromHtml>; response: globalThis.Response; html: string }> {
+  let response = await fetchWithTimeout(safeUrl.toString(), minimalHeaders, 8500);
+  if (!response.ok && [401, 402, 403, 406, 429, 503].includes(response.status)) {
+    response = await fetchWithTimeout(safeUrl.toString(), desktopHeaders, 8500);
+  }
+  if (!response.ok && [401, 402, 403, 406, 429, 503].includes(response.status)) {
+    response = await fetchWithTimeout(safeUrl.toString(), safariHeaders, 8500);
+  }
+
+  const html = response.ok ? (await response.text()).slice(0, 1_500_000) : '';
+  if (html) {
+    const parsedBlog = parseRecipeFromHtml(html, safeUrl);
+    if (parsedBlog) {
+      return { parsedBlog, response, html };
+    }
+  }
+
+  // WordPress REST API fallback for food blogs blocked by HTML bot checks (e.g. Cloudflare 403/503)
+  const pathSegments = safeUrl.pathname.split('/').filter(Boolean);
+  const slug = pathSegments[pathSegments.length - 1] || '';
+  if (slug && /^[a-z0-9][a-z0-9-]{1,120}$/i.test(slug)) {
+    try {
+      const wpUrl = `${safeUrl.origin}/wp-json/wp/v2/posts?slug=${encodeURIComponent(slug)}`;
+      const wpRes = await fetchWithTimeout(wpUrl, minimalHeaders, 7000);
+      if (wpRes.ok) {
+        const wpPosts = (await wpRes.json()) as Array<{
+          yoast_head?: string;
+          content?: { rendered?: string };
+          title?: { rendered?: string };
+        }>;
+        const post = Array.isArray(wpPosts) ? wpPosts[0] : undefined;
+        if (post) {
+          const combinedWpHtml = [
+            '<!doctype html><html><head>',
+            post.yoast_head || '',
+            `<title>${post.title?.rendered || ''}</title>`,
+            '</head><body>',
+            post.content?.rendered || '',
+            '</body></html>',
+          ].join('\n');
+          const parsedWp = parseRecipeFromHtml(combinedWpHtml, safeUrl);
+          if (parsedWp) {
+            return { parsedBlog: parsedWp, response, html };
+          }
+        }
+      }
+    } catch {
+      // Non-WordPress or WP REST API disabled
+    }
+  }
+
+  return { parsedBlog: null, response, html };
+}
+
+async function tryFetchRecipeFromCaptionLinks(
+  captionText: string,
+  minimalHeaders: Record<string, string>,
+  desktopHeaders: Record<string, string>,
+  safariHeaders: Record<string, string>
+): Promise<(NonNullable<ReturnType<typeof parseRecipeFromHtml>> & { sourceUrl: string }) | null> {
+  if (!captionText || captionLooksLikeRecipe(captionText)) return null;
+  const candidateUrls = extractWebsiteUrlsFromCaption(captionText);
+  for (const candidate of candidateUrls) {
+    try {
+      const safeCandidate = await assertSafePublicUrl(candidate);
+      if (safeCandidate.hostname.toLowerCase().includes('instagram.com')) continue;
+      const { parsedBlog } = await tryFetchRecipeBlog(
+        safeCandidate,
+        minimalHeaders,
+        desktopHeaders,
+        safariHeaders
+      );
+      if (parsedBlog && parsedBlog.ingredientsText.length > 0) {
+        return { ...parsedBlog, sourceUrl: safeCandidate.toString() };
+      }
+    } catch {
+      // Skip unreachable or invalid link and try next candidate
+    }
+  }
+  return null;
+}
+
+const DEFAULT_MINIMAL_HEADERS: Record<string, string> = {
+  Accept: '*/*',
+  'Accept-Language': 'en-US,en;q=0.9',
+};
+
+const DEFAULT_DESKTOP_HEADERS: Record<string, string> = {
+  'User-Agent':
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  Accept:
+    'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+  'Accept-Language': 'en-US,en;q=0.9',
+  'Cache-Control': 'no-cache',
+  'Upgrade-Insecure-Requests': '1',
+  'Sec-Fetch-Dest': 'document',
+  'Sec-Fetch-Mode': 'navigate',
+  'Sec-Fetch-Site': 'none',
+  'Sec-Fetch-User': '?1',
+};
+
+const DEFAULT_SAFARI_HEADERS: Record<string, string> = {
+  'User-Agent':
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'Accept-Language': 'en-US,en;q=0.9',
+  Referer: 'https://www.google.com/',
+};
+
 app.post('/api/fetch-recipe-meta', async (req: Request, res: Response) => {
   const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
   if (!rawUrl) {
@@ -318,28 +438,9 @@ app.post('/api/fetch-recipe-meta', async (req: Request, res: Response) => {
     const safeUrl = await assertSafePublicUrl(rawUrl);
     const isInstagram = safeUrl.hostname.toLowerCase().includes('instagram.com');
 
-    // Attempt 1: Full modern browser headers
-    const desktopHeaders: Record<string, string> = {
-      'User-Agent':
-        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-      Accept:
-        'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-      'Accept-Language': 'en-US,en;q=0.9',
-      'Cache-Control': 'no-cache',
-      'Upgrade-Insecure-Requests': '1',
-      'Sec-Fetch-Dest': 'document',
-      'Sec-Fetch-Mode': 'navigate',
-      'Sec-Fetch-Site': 'none',
-      'Sec-Fetch-User': '?1',
-    };
-
-    const safariHeaders: Record<string, string> = {
-      'User-Agent':
-        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
-      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-      'Accept-Language': 'en-US,en;q=0.9',
-      Referer: 'https://www.google.com/',
-    };
+    const desktopHeaders = DEFAULT_DESKTOP_HEADERS;
+    const safariHeaders = DEFAULT_SAFARI_HEADERS;
+    const minimalHeaders = DEFAULT_MINIMAL_HEADERS;
 
     const isInstagramLoginUrl = (urlStr: string) => {
       const lower = urlStr.toLowerCase();
@@ -357,82 +458,40 @@ app.post('/api/fetch-recipe-meta', async (req: Request, res: Response) => {
         lower.includes('see instagram photos and videos') ||
         lower.includes('log in to instagram') ||
         lower.includes('login • instagram') ||
-        lower.includes('log in • instagram') ||
         lower.includes('login - instagram') ||
         lower.includes('to continue to instagram') ||
         lower.includes('you need to log in') ||
-        lower.includes('watch this reel by') && lower.length < 60
+        (lower.includes('watch this reel by') && lower.length < 60)
       );
     };
 
-    // Clean minimal headers avoid Cloudflare Bot Fight Mode blocking fake browser headers without Chrome TLS
-    const minimalHeaders: Record<string, string> = {
-      Accept: '*/*',
-      'Accept-Language': 'en-US,en;q=0.9',
-    };
-
     let response: globalThis.Response;
+    let html = '';
+
     if (!isInstagram) {
-      response = await fetchWithTimeout(safeUrl.toString(), minimalHeaders, 8500);
-      if (!response.ok && [401, 402, 403, 406, 429, 503].includes(response.status)) {
-        response = await fetchWithTimeout(safeUrl.toString(), desktopHeaders, 8500);
+      const blogAttempt = await tryFetchRecipeBlog(safeUrl, minimalHeaders, desktopHeaders, safariHeaders);
+      if (blogAttempt.parsedBlog) {
+        res.json(blogAttempt.parsedBlog);
+        return;
       }
-      if (!response.ok && [401, 402, 403, 406, 429, 503].includes(response.status)) {
-        response = await fetchWithTimeout(safeUrl.toString(), safariHeaders, 8500);
-      }
+      response = blogAttempt.response;
+      html = blogAttempt.html;
     } else {
       response = await fetchWithTimeout(safeUrl.toString(), desktopHeaders, 8500);
       if (!response.ok && [401, 402, 403, 406, 429, 503].includes(response.status)) {
         response = await fetchWithTimeout(safeUrl.toString(), safariHeaders, 8500);
       }
+      html = response.ok ? (await response.text()).slice(0, 1_500_000) : '';
     }
 
     let finalUrl = response.url || safeUrl.toString();
-    const html = response.ok ? (await response.text()).slice(0, 1_500_000) : '';
 
-    // 1. Try schema.org JSON-LD + HTML microdata (WPRM / Tasty)
-    if (html && !(isInstagram && isInstagramLoginUrl(finalUrl))) {
+    // 1. Try schema.org JSON-LD + HTML microdata (WPRM / Tasty) if Instagram returned HTML
+    if (isInstagram && html && !isInstagramLoginUrl(finalUrl)) {
       const parsedBlog = parseRecipeFromHtml(html, safeUrl);
       if (parsedBlog) {
         res.json(parsedBlog);
         return;
-      }
-    }
-
-    // 1b. WordPress REST API fallback for food blogs blocked by HTML bot checks (e.g. Cloudflare 403/503)
-    if (!isInstagram) {
-      const pathSegments = safeUrl.pathname.split('/').filter(Boolean);
-      const slug = pathSegments[pathSegments.length - 1] || '';
-      if (slug && /^[a-z0-9][a-z0-9-]{1,120}$/i.test(slug)) {
-        try {
-          const wpUrl = `${safeUrl.origin}/wp-json/wp/v2/posts?slug=${encodeURIComponent(slug)}`;
-          const wpRes = await fetchWithTimeout(wpUrl, minimalHeaders, 7000);
-          if (wpRes.ok) {
-            const wpPosts = (await wpRes.json()) as Array<{
-              yoast_head?: string;
-              content?: { rendered?: string };
-              title?: { rendered?: string };
-            }>;
-            const post = Array.isArray(wpPosts) ? wpPosts[0] : undefined;
-            if (post) {
-              const combinedWpHtml = [
-                '<!doctype html><html><head>',
-                post.yoast_head || '',
-                `<title>${post.title?.rendered || ''}</title>`,
-                '</head><body>',
-                post.content?.rendered || '',
-                '</body></html>',
-              ].join('\n');
-              const parsedWp = parseRecipeFromHtml(combinedWpHtml, safeUrl);
-              if (parsedWp) {
-                res.json(parsedWp);
-                return;
-              }
-            }
-          }
-        } catch {
-          // Non-WordPress or WP REST API disabled — continue to normal fallback message
-        }
       }
     }
 
@@ -528,6 +587,27 @@ app.post('/api/fetch-recipe-meta', async (req: Request, res: Response) => {
       (!extractedCaption ||
         isInstagramLoginUrl(finalUrl) ||
         isInstagramBoilerplate(extractedCaption));
+
+    // If an Instagram caption has no recipe yet, check if it links to a recipe website
+    if (isInstagram && extractedCaption && !isInstagramLoginUrl(finalUrl)) {
+      const linkedRecipe = await tryFetchRecipeFromCaptionLinks(
+        extractedCaption,
+        minimalHeaders,
+        desktopHeaders,
+        safariHeaders
+      );
+      if (linkedRecipe) {
+        res.json({
+          ...linkedRecipe,
+          fromCaptionLink: true,
+          captionText: extractedCaption.slice(0, 6000),
+          creatorHandle:
+            linkedRecipe.creatorHandle ||
+            (igHandleMatch ? `@${igHandleMatch[1].replace(/^@/, '')}` : ''),
+        });
+        return;
+      }
+    }
 
     res.json({
       source: isInstagram ? 'instagram' : 'web',
@@ -630,6 +710,32 @@ app.post('/api/local-video/process', (req: Request, res: Response) => {
       }
 
       const safeUrl = await assertSafePublicUrl(rawUrl);
+
+      // Step 1: Check Reel caption first — if it has no recipe, try pulling from a website link in the caption before downloading video / running OCR
+      const meta = await fetchReelMetadataOnly(safeUrl.toString());
+      if (meta?.captionText && !captionLooksLikeRecipe(meta.captionText)) {
+        const linkedRecipe = await tryFetchRecipeFromCaptionLinks(
+          meta.captionText,
+          DEFAULT_MINIMAL_HEADERS,
+          DEFAULT_DESKTOP_HEADERS,
+          DEFAULT_SAFARI_HEADERS
+        );
+        if (linkedRecipe) {
+          res.json({
+            captionText: meta.captionText,
+            creatorHandle: meta.creatorHandle || linkedRecipe.creatorHandle || '',
+            title: linkedRecipe.title || meta.title || '',
+            transcript: '',
+            ocrText: '',
+            sourceUrl: safeUrl.toString(),
+            toolsUsed: ['yt-dlp', 'website-link'],
+            blogRecipe: linkedRecipe,
+          });
+          return;
+        }
+      }
+
+      // Step 2: No caption recipe and no working website link — fall back to Whisper + OCR
       const result = await processReelUrlLocally(safeUrl.toString());
       res.json(result);
     } catch (err) {

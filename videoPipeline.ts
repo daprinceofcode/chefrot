@@ -412,6 +412,46 @@ async function analyzeVideoFile(
   };
 }
 
+export async function fetchReelMetadataOnly(
+  reelUrl: string
+): Promise<{ captionText: string; creatorHandle: string; title: string } | null> {
+  const hasYtdlp = await hasBinary('yt-dlp');
+  if (!hasYtdlp) return null;
+
+  const args = ['--no-playlist', '--no-warnings', '--skip-download', '--dump-single-json'];
+  if (YTDLP_COOKIES_FILE) {
+    const exists = await fs
+      .access(YTDLP_COOKIES_FILE)
+      .then(() => true)
+      .catch(() => false);
+    if (exists) {
+      args.push('--cookies', YTDLP_COOKIES_FILE);
+    }
+  }
+  args.push(reelUrl);
+
+  try {
+    const { stdout } = await execFileAsync('yt-dlp', args, {
+      timeout: 25_000,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    const info = JSON.parse(stdout) as Record<string, unknown>;
+    let captionText = '';
+    let creatorHandle = '';
+    let title = '';
+    if (typeof info.description === 'string') captionText = info.description.slice(0, 6000);
+    if (typeof info.uploader_id === 'string' && info.uploader_id) {
+      creatorHandle = `@${info.uploader_id.replace(/^@/, '')}`;
+    } else if (typeof info.uploader === 'string' && info.uploader) {
+      creatorHandle = `@${info.uploader.replace(/^@/, '')}`;
+    }
+    if (typeof info.title === 'string') title = info.title.slice(0, 120);
+    return { captionText, creatorHandle, title };
+  } catch {
+    return null;
+  }
+}
+
 export async function processReelUrlLocally(reelUrl: string): Promise<LocalVideoProcessResult> {
   const status = await checkLocalVideoTools();
   if (!status.canFetchUrls) {

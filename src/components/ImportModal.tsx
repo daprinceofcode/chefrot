@@ -25,6 +25,7 @@ import {
   suggestCoverKey,
 } from '../utils/recipeEngine';
 import { tryExtractRecipeFromPastedText } from '../utils/browserRecipeImport';
+import { extractWebsiteUrlsFromCaption } from '../utils/captionLinks';
 import { DOODLE_COVERS, RecipeCover, WavyDivider } from './Doodles';
 
 interface ImportModalProps {
@@ -176,6 +177,51 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
   if (!open) return null;
 
+  const buildBlogDraft = (
+    data: {
+      title?: string;
+      description?: string;
+      creatorHandle?: string;
+      prepMinutes?: number;
+      cookMinutes?: number;
+      baseServings?: number;
+      ingredientsText?: string[];
+      stepsText?: string[];
+      tags?: string[];
+      nutrition?: RecipeDraft['nutrition'];
+      sourceUrl?: string;
+    },
+    fallbackUrl: string
+  ): RecipeDraft => {
+    const parsedIngs: Ingredient[] = (data.ingredientsText || [])
+      .map((line: string) => parseSingleIngredientLine(line))
+      .filter((x: Ingredient | null): x is Ingredient => Boolean(x));
+    const parsedSteps: RecipeStep[] = (data.stepsText || []).map((t: string, idx: number) => ({
+      order: idx + 1,
+      text: t,
+      durationSeconds: detectStepDurationSeconds(t),
+    }));
+    const tags = Array.isArray(data.tags) ? data.tags : [];
+    return {
+      title: data.title || 'Saved Blog Recipe',
+      description: data.description || '',
+      sourceUrl: data.sourceUrl || fallbackUrl,
+      creatorHandle: data.creatorHandle || '',
+      extractionSource: 'blog',
+      coverImageKey: suggestCoverKey(data.title || '', parsedIngs, tags),
+      prepMinutes: data.prepMinutes,
+      cookMinutes: data.cookMinutes,
+      baseServings: data.baseServings || 4,
+      ingredients: parsedIngs,
+      steps: parsedSteps,
+      nutrition: data.nutrition,
+      tags,
+      collectionIds: [],
+      isFavorite: false,
+      notes: '',
+    };
+  };
+
   const handleLinkAndCaptionParse = async (
     overrideUrl?: string,
     overrideCaption?: string,
@@ -221,42 +267,16 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         const data = await res.json();
         if (!isOpenRef.current) return;
 
-        // Direct schema.org/Recipe hit from a linked blog!
+        // Direct schema.org/Recipe hit from a linked blog (or website link found inside a Reel caption)!
         if (data.foundRecipe) {
-          const parsedIngs: Ingredient[] = (data.ingredientsText || [])
-            .map((line: string) => parseSingleIngredientLine(line))
-            .filter((x: Ingredient | null): x is Ingredient => Boolean(x));
-          const parsedSteps: RecipeStep[] = (data.stepsText || []).map((t: string, idx: number) => ({
-            order: idx + 1,
-            text: t,
-            durationSeconds: detectStepDurationSeconds(t),
-          }));
-
-          setDraft({
-            title: data.title || 'Saved Blog Recipe',
-            description: data.description || '',
-            sourceUrl: trimmedUrl,
-            creatorHandle: data.creatorHandle || '',
-            extractionSource: 'blog',
-            coverImageKey: suggestCoverKey(
-              data.title || '',
-              parsedIngs,
-              Array.isArray(data.tags) ? data.tags : []
-            ),
-            prepMinutes: data.prepMinutes,
-            cookMinutes: data.cookMinutes,
-            baseServings: data.baseServings || 4,
-            ingredients: parsedIngs,
-            steps: parsedSteps,
-            nutrition: data.nutrition,
-            tags: Array.isArray(data.tags) ? data.tags : [],
-            collectionIds: [],
-            isFavorite: false,
-            notes: '',
-          });
+          setDraft(buildBlogDraft(data, data.sourceUrl || trimmedUrl));
           setNotice(null);
           setStage('preview');
-          onToast('Imported full blog recipe!');
+          onToast(
+            data.fromCaptionLink
+              ? 'Found recipe link in caption — imported full recipe!'
+              : 'Imported full blog recipe!'
+          );
           return;
         }
 
@@ -290,6 +310,33 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         creatorHandle: metaCreator,
         extractionSource: 'caption',
       });
+
+      // Step 2: If no recipe in caption, check for a website link inside the caption and try pulling it
+      if (parsed.ingredients.length === 0) {
+        const captionLinks = extractWebsiteUrlsFromCaption(fetchedCaption);
+        for (const link of captionLinks) {
+          if (link === trimmedUrl) continue;
+          try {
+            const linkRes = await fetch('/api/fetch-recipe-meta', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: link }),
+            });
+            const linkData = await linkRes.json();
+            if (!isOpenRef.current) return;
+            if (linkData.foundRecipe) {
+              setDraft(buildBlogDraft(linkData, link));
+              setNotice(null);
+              setStage('preview');
+              onToast('Found recipe link in caption — imported full recipe!');
+              return;
+            }
+          } catch {
+            // Try next link or fall back below
+          }
+        }
+      }
+
       if (parsed.ingredients.length === 0 && fetchedCaption.length >= 40) {
         const spokenIngs = extractIngredientsFromTranscript(fetchedCaption);
         if (spokenIngs.length > 0) {
@@ -368,13 +415,23 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       const ocr = (data.ocrText || '').trim();
       const transcript = (data.transcript || '').trim();
 
+      if (caption && !captionInput.trim()) {
+        setCaptionInput(caption);
+      }
+
+      // If no recipe was in the caption and the server found a working recipe website link in the caption, import it right away!
+      if (data.blogRecipe?.foundRecipe) {
+        setDraft(buildBlogDraft(data.blogRecipe, data.blogRecipe.sourceUrl || urlInput.trim()));
+        setNotice(null);
+        setStage('preview');
+        onToast('Found recipe link in caption — imported full recipe!');
+        return;
+      }
+
       const summaryParts: string[] = [];
       if (ocr) summaryParts.push(`On-screen text:\n${ocr}`);
       if (transcript) summaryParts.push(`Spoken transcript:\n${transcript}`);
       setOcrRawText(summaryParts.join('\n\n'));
-      if (caption && !captionInput.trim()) {
-        setCaptionInput(caption);
-      }
 
       const combined = [caption, ocr, transcript].filter(Boolean).join('\n\n');
       if (!combined) {

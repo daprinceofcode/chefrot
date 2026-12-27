@@ -697,7 +697,12 @@ export function parseCaptionToRecipe(
         ) {
           ingLines.push(cleanedIntro);
         }
-      } else if (cleanedIntro.length > 45 && /[.]/.test(cleanedIntro)) {
+      } else if (
+        cleanedIntro.length > 45 &&
+        /[.]/.test(cleanedIntro) &&
+        /\b(?:preheat|heat|add|mix|stir|whisk|combine|pour|bake|boil|simmer|cook|sear|fry|saut[eé]|roast|grill|broil|blend|chop|dice|mince|slice|grate|shred|season|toss|spread|cover|drain|melt|coat|marinate|fold|transfer|place|arrange|drizzle|sprinkle|bring to|reduce|flip|knead|roll|peel|mash|crush|whisk|beat|serve|garnish)\b/i.test(cleanedIntro) &&
+        !/\b(?:link in bio|follow (?:me|for)|comment\b|profile page|recipe below|in the video|save this|tag a|dm me|full recipe|best .* ever|my favorite|try this)\b/i.test(cleanedIntro)
+      ) {
         stepLines.push(cleanedIntro);
       }
     }
@@ -1324,12 +1329,19 @@ export function mergeRecipeSources(input: {
     return 'Untitled Reel Recipe';
   };
 
-  const finalSteps =
-    captionParsed && captionParsed.steps.length > 0
-      ? captionParsed.steps
-      : transcriptSteps.length > 0
-        ? transcriptSteps
-        : ocrSteps;
+  const hasExplicitCapStepHeader = captionText
+    ? /^(?:instructions?|directions?|method|steps?|how to make|preparation|to make|to assemble)\s*(?::|$)/im.test(captionText)
+    : false;
+  const captionHasRealSteps = Boolean(
+    captionParsed &&
+      captionParsed.steps.length > 0 &&
+      (hasExplicitCapStepHeader || usedCaptionIngredients || captionParsed.steps.length >= 2)
+  );
+  const finalSteps = captionHasRealSteps
+    ? captionParsed!.steps
+    : transcriptSteps.length > 0
+      ? transcriptSteps
+      : ocrSteps;
 
   const finalTitle = pickCleanTitle(input.title, captionParsed?.title, ocrTitleCandidate);
   const finalTags = captionParsed?.tags ? [...captionParsed.tags] : [];
