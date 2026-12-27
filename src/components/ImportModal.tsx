@@ -20,6 +20,7 @@ import {
   classifyAisle,
   cleanOcrLine,
   detectStepDurationSeconds,
+  extractIngredientsFromTranscript,
   isLikelyOcrGibberish,
   makeId,
   mergeRecipeSources,
@@ -306,6 +307,12 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         creatorHandle: metaCreator,
         extractionSource: 'caption',
       });
+      if (parsed.ingredients.length === 0 && fetchedCaption.length >= 40) {
+        const spokenIngs = extractIngredientsFromTranscript(fetchedCaption);
+        if (spokenIngs.length > 0) {
+          parsed.ingredients = spokenIngs;
+        }
+      }
 
       setDraft(parsed);
       setStage('preview');

@@ -95,6 +95,10 @@ const SHORT_ALLOWED_CAPS = new Set([
   'TSP', 'TBSP', 'MSG', 'BBQ', 'BLT', 'IPA', 'OZ', 'LB', 'LBS', 'ML', 'KG', 'CUP', 'CUPS', 'MIN', 'MAX',
 ]);
 
+const COMMON_TWO_LETTER_WORDS = new Set([
+  'in', 'on', 'at', 'to', 'of', 'by', 'or', 'no', 'so', 'go', 'up', 'an', 'as', 'is', 'it', 'be', 'do', 'my', 'we', 'us',
+]);
+
 export function isLikelyOcrGibberish(raw: string): boolean {
   const line = cleanOcrLine(raw);
   if (!line || line.length < 3) return true;
@@ -117,10 +121,6 @@ export function isLikelyOcrGibberish(raw: string): boolean {
   if (!hasRealQtyDigit && alphaWords.length === 1 && alphaWords[0].length <= 3) {
     if (!SHORT_FOOD_WORDS.has(alphaWords[0].toLowerCase())) return true;
   }
-
-const COMMON_TWO_LETTER_WORDS = new Set([
-  'in', 'on', 'at', 'to', 'of', 'by', 'or', 'no', 'so', 'go', 'up', 'an', 'as', 'is', 'it', 'be', 'do', 'my', 'we', 'us',
-]);
 
   // Reject 2-word junk where one word is a stray 1-letter token (e.g. "Bate, j", "wer a", "Ye e")
   // or a random 2-letter OCR fragment (e.g. "ante eg", "al ae")
@@ -686,9 +686,15 @@ export function parseCaptionToRecipe(
       if (!detectedTitle && cleanedIntro.length >= 3 && cleanedIntro.length <= 90 && !startsWithQty && !isBullet && !isLikelySpokenDialogueLine(cleanedIntro)) {
         detectedTitle = cleanedIntro.replace(/[\u{1F300}-\u{1FAFF}]+/gu, '').trim();
       } else if (startsWithQty || isBullet) {
+        const isPromoBullet = /\b(?:link in bio|follow (?:me|for)|comment\b|profile page|store bought|better than|recipe below|in the video|save this|tag a friend|dm me|full recipe)\b/i.test(cleanedIntro);
         if (/^\d+[.)]\s+\S+\s+\S+\s+\S+\s+\S+/.test(cleanedIntro) && cleanedIntro.length > 42) {
           stepLines.push(cleanedIntro);
-        } else if (!isLikelySpokenDialogueLine(cleanedIntro)) {
+        } else if (
+          !isPromoBullet &&
+          !isLikelySpokenDialogueLine(cleanedIntro) &&
+          (looksLikeMeasuredIngredient(cleanedIntro) ||
+            (isBullet && classifyAisle(cleanedIntro) !== 'Other' && cleanedIntro.split(/\s+/).length <= 7))
+        ) {
           ingLines.push(cleanedIntro);
         }
       } else if (cleanedIntro.length > 45 && /[.]/.test(cleanedIntro)) {
@@ -860,6 +866,7 @@ const SPOKEN_FOOD_PHRASES: string[] = Array.from(
 function normalizeSpokenMeasurements(text: string): string {
   return text
     .replace(/\r\n/g, '\n')
+    .replace(/\bm\.s\.g\.?(?=\s|[.,;!?]|$)/gi, 'MSG')
     .replace(/\bthree\s+quarters?\s+(?:of\s+a\s+)?/gi, '3/4 ')
     .replace(/\btwo\s+thirds?\s+(?:of\s+a\s+)?/gi, '2/3 ')
     .replace(/\b(?:a\s+|one\s+)?half\s+(?:of\s+)?(?:a\s+|an\s+)?/gi, '1/2 ')
@@ -1112,7 +1119,19 @@ export function mergeRecipeSources(input: {
       })
     : null;
 
-  const usedCaptionIngredients = Boolean(captionParsed && captionParsed.ingredients.length > 0);
+  const hasExplicitCapIngHeader = captionText
+    ? /^(?:ingredients?|what you(?:'ll| will)? need|for the (?:sauce|marinade|base|topping|bowl|glaze|crumble|dressing)|you(?:'ll| will) need)\s*(?::|$)/im.test(captionText)
+    : false;
+  const captionIngs = (captionParsed?.ingredients || []).filter(
+    (i) =>
+      !isNonIngredientMetaLine(i.item) &&
+      !/\b(?:link in bio|follow (?:me|for)|comment\b|profile page|store bought|better than|recipe below|in the video|save this|tag a friend|dm me|full recipe)\b/i.test(i.item)
+  );
+  const usedCaptionIngredients = Boolean(
+    captionIngs.length > 0 &&
+      (hasExplicitCapIngHeader ||
+        captionIngs.some((i) => (i.amount !== null && i.unit !== '') || classifyAisle(i.item) !== 'Other'))
+  );
 
   const ignorePromoRegex =
     /^(?:save this|follow (?:me|for)|comment ["']?recipe|link in bio|drop a |like &|share this|tag a friend|tried this recipe\??|mention @)/i;
@@ -1271,7 +1290,7 @@ export function mergeRecipeSources(input: {
   let ingredientSource: 'caption' | 'ocr' | 'transcript' | 'mixed' | 'none' = 'none';
 
   if (usedCaptionIngredients) {
-    finalIngredients = captionParsed!.ingredients;
+    finalIngredients = captionIngs;
     ingredientSource = 'caption';
   } else {
     const transcriptIngredients = transcriptText ? extractIngredientsFromTranscript(transcriptText) : [];
