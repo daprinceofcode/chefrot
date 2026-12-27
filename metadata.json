@@ -1,0 +1,6 @@
+{
+  "name": "ChefRot",
+  "description": "Turn Instagram Reels, captions, and video text into a joyful, hand-drawn personal cookbook with cloud sync, smart grocery lists, and Cook Mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

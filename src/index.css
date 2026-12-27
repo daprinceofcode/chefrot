@@ -1,0 +1,138 @@
+@import "tailwindcss";
+
+@theme {
+  --color-cream: #FBF5E9;
+  --color-linen: #F3E9D7;
+  --color-linen-deep: #EAE0CA;
+  --color-parchment: #DFD1B8;
+  --color-ink: #241E1A;
+  --color-walnut: #6B5D50;
+  --color-terracotta: #C84B31;
+  --color-terracotta-dark: #A63A23;
+  --color-salt: #3B627E;
+  --color-salt-light: #E8F0F5;
+  --color-ochre: #D99B26;
+  --color-ochre-light: #FBF0D1;
+  --color-sage: #5E804C;
+  --color-sage-light: #E9F0E5;
+
+  --font-display: "Fraunces", Georgia, Cambria, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+:root {
+  color-scheme: light;
+  --paper-bg: #FBF5E9;
+  --surface-bg: #F3E9D7;
+  --ink: #241E1A;
+  --muted: #6B5D50;
+  --line: rgba(36, 30, 26, 0.14);
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--paper-bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    background-image: radial-gradient(rgba(107, 93, 80, 0.045) 1px, transparent 0);
+    background-size: 22px 22px;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  select:focus-visible {
+    outline: 2px solid #3B627E;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.sketch-card {
+  background-color: #FFFDF8;
+  border: 1.5px solid rgba(36, 30, 26, 0.14);
+  box-shadow: 0 3px 0 0 rgba(36, 30, 26, 0.06);
+}
+
+.sketch-card-warm {
+  background-color: #F3E9D7;
+  border: 1.5px solid rgba(36, 30, 26, 0.13);
+  box-shadow: 0 3px 0 0 rgba(36, 30, 26, 0.05);
+}
+
+.sketch-btn-primary {
+  background-color: #C84B31;
+  color: #FFFDF8;
+  border: 1.5px solid #241E1A;
+  box-shadow: 0 2.5px 0 0 #241E1A;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease, box-shadow 120ms ease;
+}
+
+.sketch-btn-primary:hover:not(:disabled) {
+  background-color: #B44028;
+}
+
+.sketch-btn-primary:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 0.5px 0 0 #241E1A;
+}
+
+.sketch-btn-secondary {
+  background-color: #FFFDF8;
+  color: #241E1A;
+  border: 1.5px solid rgba(36, 30, 26, 0.22);
+  box-shadow: 0 2px 0 0 rgba(36, 30, 26, 0.08);
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease, box-shadow 120ms ease;
+}
+
+.sketch-btn-secondary:hover:not(:disabled) {
+  background-color: #F3E9D7;
+}
+
+.sketch-btn-secondary:active:not(:disabled) {
+  transform: translateY(1.5px);
+  box-shadow: 0 0.5px 0 0 rgba(36, 30, 26, 0.08);
+}
+
+.pb-safe {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 0.5rem);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

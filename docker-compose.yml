@@ -1,0 +1,24 @@
+services:
+  chefrot:
+    build: .
+    container_name: chefrot
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      WHISPER_CACHE_DIR: /data/whisper-cache
+      LOCAL_WHISPER_MODEL: base.en
+      # Optional: set to e.g. "en" or leave blank for auto-detection
+      LOCAL_WHISPER_LANG: ""
+      # Optional: mount a Netscape cookies.txt file if Instagram rate-limits your IP
+      # YTDLP_COOKIES_FILE: /data/cookies.txt
+    volumes:
+      - whisper-cache:/data/whisper-cache
+      # - ./cookies.txt:/data/cookies.txt:ro
+
+volumes:
+  whisper-cache:

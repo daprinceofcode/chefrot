@@ -1,0 +1,278 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() <= 160
+        && email.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function hasVerifiedEmail() {
+      return isVerified() && 'email' in request.auth.token && request.auth.token.email is string;
+    }
+
+    function isAdmin() {
+      return hasVerifiedEmail() && request.auth.token.email.lower() == 'jaccossetty@gmail.com';
+    }
+
+    function isWhitelisted() {
+      return hasVerifiedEmail() && (
+        request.auth.token.email.lower() == 'jaccossetty@gmail.com' ||
+        exists(/databases/$(database)/documents/allowedUsers/$(request.auth.token.email.lower()))
+      );
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isWhitelistedOwner(uid) {
+      return isOwner(uid) && isWhitelisted();
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isStringArray(arr, maxSize) {
+      return arr is list && arr.size() <= maxSize && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isValidAllowedUser(data, emailId) {
+      return data.keys().hasAll(['email', 'addedByUid', 'addedByEmail', 'createdAt'])
+        && data.keys().hasOnly(['email', 'addedByUid', 'addedByEmail', 'note', 'createdAt'])
+        && isValidEmail(data.email)
+        && data.email == emailId
+        && data.addedByUid is string && isValidId(data.addedByUid)
+        && data.addedByEmail is string && data.addedByEmail.size() >= 5 && data.addedByEmail.size() <= 160
+        && isOptionalString(data, 'note', 140)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNutrition(n) {
+      return n is map
+        && n.keys().hasOnly(['calories', 'proteinG', 'carbsG', 'fatG', 'fiberG'])
+        && isOptionalNumber(n, 'calories', 0, 20000)
+        && isOptionalNumber(n, 'proteinG', 0, 2000)
+        && isOptionalNumber(n, 'carbsG', 0, 2000)
+        && isOptionalNumber(n, 'fatG', 0, 2000)
+        && isOptionalNumber(n, 'fiberG', 0, 500);
+    }
+
+    function isValidRecipe(data, uid) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'extractionSource', 'baseServings',
+          'ingredients', 'steps', 'tags', 'collectionIds',
+          'isFavorite', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'title', 'description', 'sourceUrl', 'creatorHandle',
+          'extractionSource', 'coverImageKey', 'prepMinutes', 'cookMinutes',
+          'baseServings', 'ingredients', 'steps', 'nutrition', 'tags',
+          'collectionIds', 'isFavorite', 'notes', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == uid && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && isOptionalString(data, 'description', 600)
+        && isOptionalString(data, 'sourceUrl', 1000)
+        && isOptionalString(data, 'creatorHandle', 100)
+        && data.extractionSource in ['caption', 'blog', 'ocr', 'ai-polished', 'manual']
+        && isOptionalString(data, 'coverImageKey', 80)
+        && isOptionalNumber(data, 'prepMinutes', 0, 10000)
+        && isOptionalNumber(data, 'cookMinutes', 0, 10000)
+        && data.baseServings is number && data.baseServings >= 0.25 && data.baseServings <= 200
+        && data.ingredients is list && data.ingredients.size() <= 80
+        && (data.ingredients.size() == 0 || data.ingredients[0] is map)
+        && data.steps is list && data.steps.size() <= 60
+        && (data.steps.size() == 0 || data.steps[0] is map)
+        && (!('nutrition' in data) || isValidNutrition(data.nutrition))
+        && isStringArray(data.tags, 20)
+        && isStringArray(data.collectionIds, 20)
+        && data.isFavorite is bool
+        && isOptionalString(data, 'notes', 2000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCollection(data, uid) {
+      return data.keys().hasAll(['ownerId', 'name', 'accent', 'sortOrder', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'description', 'accent', 'sortOrder', 'createdAt'])
+        && data.ownerId is string && data.ownerId == uid && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && isOptionalString(data, 'description', 200)
+        && data.accent in ['terracotta', 'salt', 'ochre', 'sage']
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 10000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMealPlanEntry(data, uid) {
+      return data.keys().hasAll(['ownerId', 'dateKey', 'slot', 'recipeId', 'recipeTitle', 'servings', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'dateKey', 'slot', 'recipeId', 'recipeTitle', 'servings', 'createdAt'])
+        && data.ownerId is string && data.ownerId == uid && isValidId(data.ownerId)
+        && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.slot in ['breakfast', 'lunch', 'dinner']
+        && data.recipeId is string && isValidId(data.recipeId)
+        && data.recipeTitle is string && data.recipeTitle.size() >= 1 && data.recipeTitle.size() <= 160
+        && data.servings is number && data.servings >= 0.25 && data.servings <= 100
+        && data.createdAt is timestamp;
+    }
+
+    function isValidGroceryItem(data, uid) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'aisle', 'checked',
+          'sourceRecipeIds', 'sourceRecipeTitles', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'amount', 'unit', 'aisle', 'checked',
+          'sourceRecipeIds', 'sourceRecipeTitles', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == uid && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && isOptionalNumber(data, 'amount', 0, 100000)
+        && isOptionalString(data, 'unit', 40)
+        && data.aisle in ['Produce', 'Dairy & Eggs', 'Protein', 'Pantry', 'Spices & Herbs', 'Bakery & Grains', 'Other']
+        && data.checked is bool
+        && isStringArray(data.sourceRecipeIds, 30)
+        && isStringArray(data.sourceRecipeTitles, 30)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Google account whitelist (PII-isolated: users can only check their own email doc; only root admin can list/manage)
+    match /allowedUsers/{emailId} {
+      allow get: if isValidEmail(emailId) && (
+        isAdmin() ||
+        (hasVerifiedEmail() && request.auth.token.email.lower() == emailId)
+      );
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidEmail(emailId)
+        && isValidAllowedUser(incoming(), emailId)
+        && incoming().addedByUid == request.auth.uid
+        && incoming().addedByEmail == request.auth.token.email.lower()
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin()
+        && isValidEmail(emailId)
+        && isValidAllowedUser(incoming(), emailId)
+        && incoming().email == existing().email
+        && incoming().addedByUid == existing().addedByUid
+        && incoming().addedByEmail == existing().addedByEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['note']);
+      allow delete: if isAdmin()
+        && isValidEmail(emailId)
+        && emailId != 'jaccossetty@gmail.com';
+    }
+
+    match /users/{uid}/recipes/{recipeId} {
+      allow get: if isValidId(uid) && isValidId(recipeId) && isWhitelistedOwner(uid) && existing().ownerId == request.auth.uid;
+      allow list: if isValidId(uid) && isWhitelistedOwner(uid) && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(uid) && isValidId(recipeId) && isValidRecipe(incoming(), uid)
+        && isWhitelistedOwner(uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid) && isValidId(recipeId) && isValidRecipe(incoming(), uid)
+        && isWhitelistedOwner(uid)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['isFavorite', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['collectionIds', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'sourceUrl', 'creatorHandle', 'extractionSource',
+            'coverImageKey', 'prepMinutes', 'cookMinutes', 'baseServings',
+            'ingredients', 'steps', 'nutrition', 'tags', 'collectionIds',
+            'isFavorite', 'notes', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(uid) && isValidId(recipeId) && isWhitelistedOwner(uid) && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{uid}/collections/{collectionId} {
+      allow get: if isValidId(uid) && isValidId(collectionId) && isWhitelistedOwner(uid) && existing().ownerId == request.auth.uid;
+      allow list: if isValidId(uid) && isWhitelistedOwner(uid) && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(uid) && isValidId(collectionId) && isValidCollection(incoming(), uid)
+        && isWhitelistedOwner(uid)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(uid) && isValidId(collectionId) && isValidCollection(incoming(), uid)
+        && isWhitelistedOwner(uid)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'accent', 'sortOrder']);
+      allow delete: if isValidId(uid) && isValidId(collectionId) && isWhitelistedOwner(uid) && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{uid}/mealPlan/{entryId} {
+      allow get: if isValidId(uid) && isValidId(entryId) && isWhitelistedOwner(uid) && existing().ownerId == request.auth.uid;
+      allow list: if isValidId(uid) && isWhitelistedOwner(uid) && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(uid) && isValidId(entryId) && isValidMealPlanEntry(incoming(), uid)
+        && isWhitelistedOwner(uid)
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(uid)/recipes/$(incoming().recipeId));
+      allow update: if isValidId(uid) && isValidId(entryId) && isValidMealPlanEntry(incoming(), uid)
+        && isWhitelistedOwner(uid)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['dateKey', 'slot', 'servings', 'recipeTitle']);
+      allow delete: if isValidId(uid) && isValidId(entryId) && isWhitelistedOwner(uid) && existing().ownerId == request.auth.uid;
+    }
+
+    match /users/{uid}/groceryItems/{itemId} {
+      allow get: if isValidId(uid) && isValidId(itemId) && isWhitelistedOwner(uid) && existing().ownerId == request.auth.uid;
+      allow list: if isValidId(uid) && isWhitelistedOwner(uid) && existing().ownerId == request.auth.uid;
+      allow create: if isValidId(uid) && isValidId(itemId) && isValidGroceryItem(incoming(), uid)
+        && isWhitelistedOwner(uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid) && isValidId(itemId) && isValidGroceryItem(incoming(), uid)
+        && isWhitelistedOwner(uid)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['checked', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'amount', 'unit', 'aisle', 'checked',
+            'sourceRecipeIds', 'sourceRecipeTitles', 'updatedAt'
+          ])
+        );
+      allow delete: if isValidId(uid) && isValidId(itemId) && isWhitelistedOwner(uid) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

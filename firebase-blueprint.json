@@ -1,0 +1,113 @@
+{
+  "entities": {
+    "Recipe": {
+      "title": "Recipe",
+      "description": "A structured recipe extracted from an Instagram Reel caption, linked blog, in-browser OCR, or manual entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 600 },
+        "sourceUrl": { "type": "string", "maxLength": 1000 },
+        "creatorHandle": { "type": "string", "maxLength": 100 },
+        "extractionSource": { "type": "string", "enum": ["caption", "blog", "ocr", "ai-polished", "manual"] },
+        "coverImageKey": { "type": "string", "maxLength": 80 },
+        "prepMinutes": { "type": "number" },
+        "cookMinutes": { "type": "number" },
+        "baseServings": { "type": "number" },
+        "ingredients": { "type": "array" },
+        "steps": { "type": "array" },
+        "nutrition": { "type": "object" },
+        "tags": { "type": "array" },
+        "collectionIds": { "type": "array" },
+        "isFavorite": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "extractionSource", "baseServings", "ingredients", "steps", "tags", "collectionIds", "isFavorite", "createdAt", "updatedAt"]
+    },
+    "Collection": {
+      "title": "Collection",
+      "description": "A custom folder for grouping recipes (e.g., Weeknight Dinners, High Protein).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 200 },
+        "accent": { "type": "string", "enum": ["terracotta", "salt", "ochre", "sage"] },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "accent", "sortOrder", "createdAt"]
+    },
+    "MealPlanEntry": {
+      "title": "MealPlanEntry",
+      "description": "A recipe scheduled for a specific date and meal slot.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateKey": { "type": "string", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "slot": { "type": "string", "enum": ["breakfast", "lunch", "dinner"] },
+        "recipeId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipeTitle": { "type": "string", "maxLength": 160 },
+        "servings": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "dateKey", "slot", "recipeId", "recipeTitle", "servings", "createdAt"]
+    },
+    "GroceryItem": {
+      "title": "GroceryItem",
+      "description": "A merged or manually added shopping list item grouped by supermarket aisle.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "amount": { "type": "number" },
+        "unit": { "type": "string", "maxLength": 40 },
+        "aisle": { "type": "string", "enum": ["Produce", "Dairy & Eggs", "Protein", "Pantry", "Spices & Herbs", "Bakery & Grains", "Other"] },
+        "checked": { "type": "boolean" },
+        "sourceRecipeIds": { "type": "array" },
+        "sourceRecipeTitles": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "aisle", "checked", "sourceRecipeIds", "sourceRecipeTitles", "createdAt", "updatedAt"]
+    },
+    "AllowedUser": {
+      "title": "AllowedUser",
+      "description": "A Google account email permitted to sign in and use ChefRot, managed solely by the root admin.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 5, "maxLength": 160, "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$" },
+        "addedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "addedByEmail": { "type": "string", "minLength": 5, "maxLength": 160 },
+        "note": { "type": "string", "maxLength": 140 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "addedByUid", "addedByEmail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/allowedUsers/{emailId}": {
+      "schema": { "$ref": "#/entities/AllowedUser" },
+      "description": "Google account email whitelist controlling app access. Document ID is the lowercase email address."
+    },
+    "/users/{uid}/recipes/{recipeId}": {
+      "schema": { "$ref": "#/entities/Recipe" },
+      "description": "Personal saved recipes belonging exclusively to user {uid}."
+    },
+    "/users/{uid}/collections/{collectionId}": {
+      "schema": { "$ref": "#/entities/Collection" },
+      "description": "Personal recipe collections belonging exclusively to user {uid}."
+    },
+    "/users/{uid}/mealPlan/{entryId}": {
+      "schema": { "$ref": "#/entities/MealPlanEntry" },
+      "description": "Weekly meal plan assignments belonging exclusively to user {uid}."
+    },
+    "/users/{uid}/groceryItems/{itemId}": {
+      "schema": { "$ref": "#/entities/GroceryItem" },
+      "description": "Smart merged grocery list items belonging exclusively to user {uid}."
+    }
+  }
+}
