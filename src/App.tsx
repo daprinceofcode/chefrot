@@ -139,9 +139,9 @@ function readDeepLinkParams(): DeepLinkPayload {
     const rest = importMatch[1].split(/&(?:caption|text|title)=/i)[0].trim();
     const decodedRest = decodeSafely(rest).trim();
     if (/^https?:\/\//i.test(rest)) {
-      sharedUrl = rest;
+      sharedUrl = extractFirstUrl(rest) || rest;
     } else if (/^https?:\/\//i.test(decodedRest)) {
-      sharedUrl = decodedRest;
+      sharedUrl = extractFirstUrl(decodedRest) || decodedRest;
     } else {
       sharedUrl = extractFirstUrl(decodedRest) || decodedRest;
     }
@@ -370,10 +370,10 @@ export default function App() {
       if (window.location.search || window.location.hash.includes('?')) {
         window.history.replaceState({}, document.title, window.location.pathname);
       }
-      setToast('No link received — check that Shortcut Input is right after /?import=.');
+      setToast('No link received — check that your Shortcut adds the link right after /?import=.');
       window.setTimeout(() => {
         setToast((curr) =>
-          curr === 'No link received — check that Shortcut Input is right after /?import=.'
+          curr === 'No link received — check that your Shortcut adds the link right after /?import=.'
             ? null
             : curr
         );

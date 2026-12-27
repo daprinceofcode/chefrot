@@ -114,8 +114,25 @@ export const ShareSetupModal: React.FC<{ open: boolean; onClose: () => void }> =
       await navigator.clipboard.writeText(value);
       setFlag(true);
       setTimeout(() => setFlag(false), 2000);
+      return;
     } catch {
-      // Fallback ignored
+      // Fallback for iOS standalone Web Apps where navigator.clipboard can be restricted
+    }
+    try {
+      const textarea = document.createElement('textarea');
+      textarea.value = value;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      textarea.setSelectionRange(0, value.length);
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      setFlag(true);
+      setTimeout(() => setFlag(false), 2000);
+    } catch {
+      // Ignore if copy is completely blocked
     }
   };
 
@@ -183,10 +200,13 @@ export const ShareSetupModal: React.FC<{ open: boolean; onClose: () => void }> =
                 Tap the <strong className="text-ink inline-flex items-center gap-1"><Share className="w-3.5 h-3.5" /> Share</strong> icon in the toolbar.
               </li>
               <li>
-                Scroll down and tap <strong className="text-ink">Add to Home Screen</strong>.
+                Scroll down and tap <strong className="text-ink">Add to Home Screen</strong>. Keep <strong className="text-ink">Open as Web App</strong> ON for a full-screen app experience.
               </li>
             </ol>
           )}
+          <p className="text-xs text-walnut leading-relaxed mt-2.5">
+            On iPhone, <strong className="text-ink">Open as Web App</strong> has its own separate login from Safari—so if you use the Share menu Shortcut below, sign in once in Safari too.
+          </p>
         </section>
 
         <WavyDivider className="my-4" />
@@ -208,13 +228,13 @@ export const ShareSetupModal: React.FC<{ open: boolean; onClose: () => void }> =
             </p>
           </div>
 
-          {/* Optional 1-action Shortcut */}
+          {/* Reliable Apple Shortcut */}
           <div className="space-y-3 pt-1">
             <p className="text-sm font-semibold text-ink">
               Optional: Add &ldquo;Send to ChefRot&rdquo; to your Share menu
             </p>
             <p className="text-xs text-walnut leading-relaxed">
-              Because iPhones don&rsquo;t let websites sit inside Instagram&rsquo;s Share menu, you can add a tiny <strong>1-step</strong> Apple Shortcut once:
+              iPhone doesn&rsquo;t let a Home Screen Web App appear directly in Instagram&rsquo;s Share menu, and Shortcuts&rsquo; <strong className="text-ink">Open URLs</strong> always launches <strong className="text-ink">Safari</strong> (not the standalone Home Screen window). Set up this quick Apple Shortcut once:
             </p>
 
             <ol className="text-sm text-walnut space-y-2.5 leading-relaxed">
@@ -231,7 +251,7 @@ export const ShareSetupModal: React.FC<{ open: boolean; onClose: () => void }> =
                   2
                 </span>
                 <span>
-                  Tap <strong className="text-ink">(i)</strong> at the bottom, turn ON <strong className="text-ink">Show in Share Sheet</strong>, then tap <strong className="text-ink">Done</strong>.
+                  Tap <strong className="text-ink">(i)</strong> at the bottom, turn ON <strong className="text-ink">Show in Share Sheet</strong>, then tap <strong className="text-ink">Done</strong>. Make sure the top card says <strong className="text-ink">Receive Any input from Share Sheet</strong>.
                 </span>
               </li>
               <li className="flex gap-3">
@@ -239,16 +259,24 @@ export const ShareSetupModal: React.FC<{ open: boolean; onClose: () => void }> =
                   3
                 </span>
                 <span>
-                  Tap <strong className="text-ink">Add Action</strong>, search for <strong className="text-ink">Open URLs</strong>, and add it.
+                  Add <strong className="text-ink">Get URLs from Input</strong> (extracts the clean Reel link even if Instagram includes extra text).
                 </span>
               </li>
               <li className="flex gap-3">
                 <span className="shrink-0 w-6 h-6 rounded-full bg-linen border border-parchment text-xs font-bold text-ink flex items-center justify-center mt-0.5 tabular-nums">
                   4
                 </span>
-                <span className="space-y-2 block">
+                <span>
+                  Add <strong className="text-ink">URL Encode</strong> (prevents <code className="text-xs bg-linen px-1 rounded">?</code> or <code className="text-xs bg-linen px-1 rounded">&amp;</code> in Instagram links from breaking the Shortcut).
+                </span>
+              </li>
+              <li className="flex gap-3">
+                <span className="shrink-0 w-6 h-6 rounded-full bg-linen border border-parchment text-xs font-bold text-ink flex items-center justify-center mt-0.5 tabular-nums">
+                  5
+                </span>
+                <span className="space-y-2 block flex-1">
                   <span>
-                    Copy this address, paste it into the <strong className="text-ink">URL</strong> box, then tap <strong className="text-ink">Shortcut Input</strong> (right after the <code className="text-xs bg-linen px-1 rounded">=</code> sign):
+                    Add <strong className="text-ink">Open URLs</strong>, copy and paste this address into the URL box, then tap <strong className="text-ink">URL Encoded Text</strong> right after the <code className="text-xs bg-linen px-1 rounded">=</code> sign (no space):
                   </span>
                   <span className="flex items-center gap-2">
                     <code className="text-xs text-ink bg-white border border-parchment rounded-xl px-3 py-2 break-all flex-1 select-all">
@@ -266,32 +294,36 @@ export const ShareSetupModal: React.FC<{ open: boolean; onClose: () => void }> =
               </li>
               <li className="flex gap-3">
                 <span className="shrink-0 w-6 h-6 rounded-full bg-linen border border-parchment text-xs font-bold text-ink flex items-center justify-center mt-0.5 tabular-nums">
-                  5
+                  6
                 </span>
                 <span>
-                  Rename it <strong className="text-ink">Send to ChefRot</strong> and tap <strong className="text-ink">Done</strong>.
+                  Tap the Shortcut title at the top, rename it <strong className="text-ink">Send to ChefRot</strong>, and tap <strong className="text-ink">Done</strong>.
                 </span>
               </li>
             </ol>
 
-            {/* Single-line preview */}
-            <div className="rounded-2xl bg-linen/70 border border-parchment px-3.5 py-2.5 text-xs text-ink break-all">
-              <span className="block text-[11px] font-semibold text-walnut mb-1">
-                What that single action should look like:
+            {/* Preview */}
+            <div className="rounded-2xl bg-linen/70 border border-parchment px-3.5 py-2.5 text-xs text-ink break-all space-y-1">
+              <span className="block text-[11px] font-semibold text-walnut">
+                What your last action should look like:
               </span>
-              Open{' '}
-              <span className="text-walnut">{shortcutUrlTemplate}</span>
-              <span className="inline-block bg-salt-light text-salt font-semibold px-1.5 py-0.5 rounded-md">
-                Shortcut Input
-              </span>
+              <div>
+                Open{' '}
+                <span className="text-walnut">{shortcutUrlTemplate}</span>
+                <span className="inline-block bg-salt-light text-salt font-semibold px-1.5 py-0.5 rounded-md">
+                  URL Encoded Text
+                </span>
+              </div>
             </div>
 
-            <p className="text-xs text-walnut leading-relaxed">
-              Then on any Reel, tap <strong className="text-ink">Share → Share to… → Send to ChefRot</strong>. ChefRot opens and automatically pulls the recipe into preview so you can tap Save.
-            </p>
-            <p className="text-xs text-walnut leading-relaxed">
-              <strong className="text-ink">Quick check:</strong> Make sure there is no space after <code className="text-[11px] bg-linen px-1 rounded">/?import=</code>, and copy this address from the same ChefRot link you installed on your iPhone.
-            </p>
+            <div className="rounded-2xl bg-linen/50 border border-parchment px-3.5 py-2.5 text-xs text-walnut leading-relaxed space-y-1.5">
+              <p>
+                <strong className="text-ink">Using it:</strong> On any Reel, tap <strong className="text-ink">Share → Share to… → Send to ChefRot</strong>. If you don&rsquo;t see it, scroll to the bottom of the Share menu, tap <strong className="text-ink">Edit Actions…</strong>, and turn ON <strong className="text-ink">Send to ChefRot</strong>.
+              </p>
+              <p>
+                <strong className="text-ink">Want it to open the Web App instead?</strong> Replace step 5 with <strong className="text-ink">Copy to Clipboard</strong> and <strong className="text-ink">Open App → ChefRot</strong> (skipping steps 3–4), then tap <strong className="text-ink">+</strong> inside ChefRot and paste.
+              </p>
+            </div>
           </div>
         </section>
 
