@@ -77,26 +77,156 @@ export function classifyAisle(itemName: string): Aisle {
   return 'Other';
 }
 
+// --- Clean OCR edge noise & reject gibberish / spoken narration lines ---
+export function cleanOcrLine(raw: string): string {
+  return raw
+    .replace(/^[\s•·\-–—*◦▪▸►✓✔□☐)\]}\\|/_~`'^.,;:!+]+/, '')
+    .replace(/[\s(\[{\\|/_~`'^]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const SHORT_FOOD_WORDS = new Set([
+  'egg', 'ham', 'oil', 'pie', 'tea', 'jam', 'oat', 'nut', 'pea', 'cod', 'fig', 'rye',
+  'gin', 'rum', 'ice', 'soy', 'yam', 'bun', 'dip', 'rub', 'ale', 'thy', 'bay', 'msg',
+]);
+
+const SHORT_ALLOWED_CAPS = new Set([
+  'TSP', 'TBSP', 'MSG', 'BBQ', 'BLT', 'IPA', 'OZ', 'LB', 'LBS', 'ML', 'KG', 'CUP', 'CUPS', 'MIN', 'MAX',
+]);
+
+export function isLikelyOcrGibberish(raw: string): boolean {
+  const line = cleanOcrLine(raw);
+  if (!line || line.length < 3) return true;
+
+  // Reject UI/video overlay prefixes (e.g., "Title: Still Affect", "Font: Classic", "Audio: ...")
+  if (/^(?:title|subtitle|font|style|filter|audio|sound|original audio|music|track|sticker|caption|watermark|pov|part\s+\d+|day\s+\d+)\s*:/i.test(line)) {
+    return true;
+  }
+
+  // Strip numbered-list prefix like "3. Ler" so the bullet number doesn't disguise junk fragments
+  const withoutListNum = cleanOcrLine(line.replace(/^\d+[.)]\s+/, ''));
+  if (!withoutListNum || withoutListNum.length < 3) return true;
+
+  // Must contain at least one alphabetic word of 3+ letters (avoids "fr . se mi", "N es Os.", "VE S", "fe")
+  const alphaWords = withoutListNum.match(/[a-zA-Z]+/g) || [];
+  if (!alphaWords.some((w) => w.length >= 3)) return true;
+
+  // Reject lone 3-letter OCR fragments like "Ler", "3. Ler", "Rie", "Sre" unless it's a real short food word or has a real quantity digit
+  const hasRealQtyDigit = /\d/.test(withoutListNum);
+  if (!hasRealQtyDigit && alphaWords.length === 1 && alphaWords[0].length <= 3) {
+    if (!SHORT_FOOD_WORDS.has(alphaWords[0].toLowerCase())) return true;
+  }
+
+const COMMON_TWO_LETTER_WORDS = new Set([
+  'in', 'on', 'at', 'to', 'of', 'by', 'or', 'no', 'so', 'go', 'up', 'an', 'as', 'is', 'it', 'be', 'do', 'my', 'we', 'us',
+]);
+
+  // Reject 2-word junk where one word is a stray 1-letter token (e.g. "Bate, j", "wer a", "Ye e")
+  // or a random 2-letter OCR fragment (e.g. "ante eg", "al ae")
+  if (!hasRealQtyDigit && alphaWords.length === 2) {
+    const maxLen = Math.max(alphaWords[0].length, alphaWords[1].length);
+    const minLen = Math.min(alphaWords[0].length, alphaWords[1].length);
+    if (minLen === 1) return true;
+    const shorter = alphaWords[0].length <= alphaWords[1].length ? alphaWords[0] : alphaWords[1];
+    if (minLen === 2 && !COMMON_TWO_LETTER_WORDS.has(shorter.toLowerCase())) return true;
+    if (maxLen <= 3 && minLen <= 2) return true;
+    // Reject mixed lowercase + random short ALL-CAPS OCR noise like "soy NEF"
+    const w0 = alphaWords[0];
+    const w1 = alphaWords[1];
+    const w0AllCaps = w0.length >= 2 && w0.length <= 4 && w0 === w0.toUpperCase() && !SHORT_ALLOWED_CAPS.has(w0);
+    const w1AllCaps = w1.length >= 2 && w1.length <= 4 && w1 === w1.toUpperCase() && !SHORT_ALLOWED_CAPS.has(w1);
+    const w0AllLower = w0 === w0.toLowerCase();
+    const w1AllLower = w1 === w1.toLowerCase();
+    if ((w0AllLower && w1AllCaps) || (w1AllLower && w0AllCaps)) return true;
+  }
+
+  // Too many 1-2 character broken word fragments (classic Tesseract background noise)
+  if (alphaWords.length >= 3) {
+    const shortWords = alphaWords.filter((w) => w.length <= 2).length;
+    if (shortWords / alphaWords.length >= 0.55) return true;
+  }
+
+  // Excessive stray punctuation / symbol density
+  const alnumCount = (withoutListNum.match(/[a-zA-Z0-9]/g) || []).length;
+  const nonSpaceCount = withoutListNum.replace(/\s/g, '').length;
+  if (nonSpaceCount > 0 && alnumCount / nonSpaceCount < 0.62) return true;
+
+  // Weird single-letter bursts separated by spaces/dots (e.g. "a b c d", "N es Os. sy")
+  if (/(?:\b[a-zA-Z]\s+){2,}[a-zA-Z]\b/.test(withoutListNum)) return true;
+
+  // Repeated single punctuation noise like ". . ." or "_ _ _"
+  if (/(?:[._-]\s*){3,}/.test(withoutListNum)) return true;
+
+  // Suspiciously short single all-lowercase OCR word fragment with no food meaning (e.g. "eras")
+  if (!hasRealQtyDigit && alphaWords.length === 1 && alphaWords[0].length <= 4 && alphaWords[0] === alphaWords[0].toLowerCase()) {
+    if (!SHORT_FOOD_WORDS.has(alphaWords[0]) && classifyAisle(alphaWords[0]) === 'Other') return true;
+  }
+
+  return false;
+}
+
+export function isLikelySpokenDialogueLine(raw: string): boolean {
+  const line = cleanOcrLine(raw);
+  if (!line) return true;
+
+  // Real measured ingredients starting with a number/fraction are never spoken narration
+  if (/^(?:\d+|[¼½¾⅓⅔⅛])/.test(line)) return false;
+
+  // Spoken narration / commentary sentences (e.g., "We add the meat", "I'm going to...")
+  if (
+    /^(?:we|i|i['’]m|i['’]ll|i['’]ve|i['’]d|you|you['’]re|you['’]ll|you['’]ve|he|she|they|we['’]re|we['’]ll|it['’]s|that['’]s|this is|here is|here['’]s|now we|then we|next we|so we|let['’]s|gonna|wanna|okay|ok|alright|look at|watch|boom|yummy|so good|trust me|literally|basically|honestly|everybody|everyone|guys)\b/i.test(
+      line
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+const COOKING_UNIT_REGEX =
+  /\b(?:tsp|tbsp|teaspoons?|tablespoons?|cups?|oz|ounces?|lb|lbs|pounds?|g|grams?|kg|kilograms?|ml|milliliters?|l|liters?|cloves?|pinch(?:es)?|dash(?:es)?|cans?|jars?|bunch(?:es)?|slices?|pieces?|sticks?|sprigs?|stalks?|heads?|bags?|packs?|packages?)\.?(?=\s|$|[,;.)])/i;
+
+function looksLikeMeasuredIngredient(raw: string): boolean {
+  const line = cleanOcrLine(raw);
+  if (!line || isNonIngredientMetaLine(line) || isLikelyOcrGibberish(line)) return false;
+  // Starts with quantity (digit or fraction) + either a unit or a food word
+  const hasLeadingQty = /^(?:\d+(?:\s+\d+\/\d+|\s*[¼½¾⅓⅔⅛]|\/\d+|\.\d+)?|[¼½¾⅓⅔⅛])\s+[a-zA-Z]/.test(
+    line
+  );
+  if (!hasLeadingQty) return false;
+  // Avoid numbered instructions like "1. Heat the oil in a large pan for 3 minutes"
+  if (/^\d+[.)]\s+[A-Z][a-z]+\s+\S+\s+\S+\s+\S+/.test(line) && line.length > 38) return false;
+  if (COOKING_UNIT_REGEX.test(line)) return true;
+  // Short counted item like "2 eggs", "3 avocados", "1 large onion"
+  return line.split(/\s+/).length <= 5 && !/[.!?]$/.test(line);
+}
+
 // --- Clean Single Ingredient Line with parse-ingredient ---
 export function parseSingleIngredientLine(rawLine: string): Ingredient | null {
-  const cleaned = rawLine
-    .replace(/^[\s•·\-–—*◦▪▸►✓✔□☐]+\s*/, '')
-    .replace(/^\d+[.)]\s+(?=[a-zA-Z])/, '')
-    .trim();
+  const cleaned = cleanOcrLine(
+    rawLine
+      .replace(/^[\s•·\-–—*◦▪▸►✓✔□☐]+\s*/, '')
+      .replace(/^\d+[.)]\s+(?=[a-zA-Z])/, '')
+  );
   if (!cleaned || cleaned.length < 2) return null;
   if (isNonIngredientMetaLine(cleaned)) return null;
+  if (isLikelyOcrGibberish(cleaned)) return null;
+  if (isLikelySpokenDialogueLine(cleaned)) return null;
 
   try {
     const results = parseIngredient(cleaned);
     if (results.length > 0) {
       const first = results[0];
-      let description = (first.description || cleaned).trim();
+      let description = cleanOcrLine(first.description || cleaned);
       let prepNote = '';
       const commaIdx = description.indexOf(',');
       if (commaIdx > 1) {
         prepNote = description.slice(commaIdx + 1).trim();
         description = description.slice(0, commaIdx).trim();
       }
+      if (!description || isLikelyOcrGibberish(description)) return null;
       const amount =
         typeof first.quantity === 'number' && Number.isFinite(first.quantity)
           ? first.quantity
@@ -531,6 +661,7 @@ export function parseCaptionToRecipe(
 
     if (mode === 'ingredients') {
       if (isNonIngredientMetaLine(line)) continue;
+      if (isLikelyOcrGibberish(line) || isLikelySpokenDialogueLine(line)) continue;
       // Auto-switch if user forgot a header and starts writing numbered sentences
       if (/^\d+[.)]\s+[A-Z]/.test(line) && line.length > 35) {
         mode = 'steps';
@@ -540,32 +671,34 @@ export function parseCaptionToRecipe(
       }
     } else if (mode === 'steps') {
       if (/^(?:print(?:\s+recipe)?|save(?:\s+recipe)?|pin|share)$/i.test(line)) continue;
+      if (isLikelyOcrGibberish(line)) continue;
       stepLines.push(line);
     } else if (mode === 'notes') {
-      noteLines.push(line);
+      if (!isLikelyOcrGibberish(line)) noteLines.push(line);
     } else {
-      // Skip non-ingredient durations/metadata before using intro heuristics
-      if (isNonIngredientMetaLine(line)) continue;
+      // Skip non-ingredient durations/metadata and OCR noise before using intro heuristics
+      if (isNonIngredientMetaLine(line) || isLikelyOcrGibberish(line)) continue;
 
       // Intro heuristic: first short clean line is title; lines starting with quantities are ingredients!
-      const startsWithQty = /^[\s•·\-*]*(\d+|[¼½¾⅓⅔⅛])/.test(line);
+      const cleanedIntro = cleanOcrLine(line);
+      const startsWithQty = /^[\s•·\-*]*(\d+|[¼½¾⅓⅔⅛])/.test(cleanedIntro);
       const isBullet = /^[•·\-*◦▪]\s*/.test(line);
-      if (!detectedTitle && line.length >= 3 && line.length <= 90 && !startsWithQty && !isBullet) {
-        detectedTitle = line.replace(/[\u{1F300}-\u{1FAFF}]+/gu, '').trim();
+      if (!detectedTitle && cleanedIntro.length >= 3 && cleanedIntro.length <= 90 && !startsWithQty && !isBullet && !isLikelySpokenDialogueLine(cleanedIntro)) {
+        detectedTitle = cleanedIntro.replace(/[\u{1F300}-\u{1FAFF}]+/gu, '').trim();
       } else if (startsWithQty || isBullet) {
-        if (/^\d+[.)]\s+\S+\s+\S+\s+\S+\s+\S+/.test(line) && line.length > 42) {
-          stepLines.push(line);
-        } else {
-          ingLines.push(line);
+        if (/^\d+[.)]\s+\S+\s+\S+\s+\S+\s+\S+/.test(cleanedIntro) && cleanedIntro.length > 42) {
+          stepLines.push(cleanedIntro);
+        } else if (!isLikelySpokenDialogueLine(cleanedIntro)) {
+          ingLines.push(cleanedIntro);
         }
-      } else if (line.length > 45 && /[.]/.test(line)) {
-        stepLines.push(line);
+      } else if (cleanedIntro.length > 45 && /[.]/.test(cleanedIntro)) {
+        stepLines.push(cleanedIntro);
       }
     }
   }
 
   const ingredients = ingLines
-    .filter((line) => !isNonIngredientMetaLine(line))
+    .filter((line) => !isNonIngredientMetaLine(line) && !isLikelyOcrGibberish(line) && !isLikelySpokenDialogueLine(line))
     .map(parseSingleIngredientLine)
     .filter((i): i is Ingredient => Boolean(i));
 
@@ -672,6 +805,536 @@ export function parseCaptionToRecipe(
     isFavorite: false,
     notes: noteLines.join(' ').slice(0, 1200),
   };
+}
+
+// --- Spoken Transcript -> Candidate Ingredients Extractor (0 paid APIs) ---
+const SPOKEN_NUMBER_WORDS: Record<string, string> = {
+  one: '1',
+  two: '2',
+  three: '3',
+  four: '4',
+  five: '5',
+  six: '6',
+  seven: '7',
+  eight: '8',
+  nine: '9',
+  ten: '10',
+  eleven: '11',
+  twelve: '12',
+  half: '1/2',
+  quarter: '1/4',
+};
+
+const SPOKEN_FOOD_PHRASES: string[] = Array.from(
+  new Set([
+    // Multi-word ingredients first so specific matches win over single words
+    'extra virgin olive oil', 'olive oil', 'vegetable oil', 'canola oil', 'avocado oil', 'sesame oil', 'coconut oil', 'chili oil',
+    'soy sauce', 'fish sauce', 'hot sauce', 'worcestershire sauce', 'oyster sauce', 'hoisin sauce', 'teriyaki sauce', 'tomato sauce', 'barbecue sauce', 'bbq sauce',
+    'rice vinegar', 'apple cider vinegar', 'balsamic vinegar', 'red wine vinegar', 'white wine vinegar', 'white vinegar',
+    'heavy cream', 'heavy whipping cream', 'sour cream', 'cream cheese', 'greek yogurt', 'whipped cream', 'half and half', 'coconut milk', 'almond milk', 'oat milk', 'buttermilk', 'condensed milk', 'evaporated milk',
+    'brown sugar', 'powdered sugar', 'white sugar', 'granulated sugar', 'cane sugar', 'maple syrup', 'vanilla extract', 'baking powder', 'baking soda',
+    'garlic powder', 'onion powder', 'chili powder', 'curry powder', 'smoked paprika', 'black pepper', 'white pepper', 'red pepper flakes', 'chili flakes', 'crushed red pepper', 'cayenne pepper', 'kosher salt', 'sea salt', 'italian seasoning', 'everything seasoning', 'bay leaf', 'bay leaves', 'five spice', 'garam masala', 'chicken bouillon', 'beef bouillon', 'vegetable bouillon',
+    'tomato paste', 'canned tomatoes', 'crushed tomatoes', 'diced tomatoes', 'cherry tomatoes', 'grape tomatoes', 'sun-dried tomatoes',
+    'chicken broth', 'chicken stock', 'beef broth', 'beef stock', 'vegetable broth', 'vegetable stock', 'bone broth',
+    'lemon juice', 'lime juice', 'orange juice', 'lemon zest', 'lime zest',
+    'green onion', 'green onions', 'spring onion', 'spring onions', 'bell pepper', 'bell peppers', 'red bell pepper', 'green bell pepper', 'yellow bell pepper', 'sweet potato', 'sweet potatoes', 'red onion', 'white onion', 'yellow onion', 'garlic cloves', 'cloves of garlic',
+    'chicken breast', 'chicken breasts', 'chicken thigh', 'chicken thighs', 'chicken wings', 'chicken drumsticks', 'ground chicken', 'ground beef', 'ground turkey', 'ground pork', 'stew meat', 'chuck roast', 'pork chops', 'pork belly', 'pork shoulder', 'italian sausage',
+    'cream of mushroom', 'peanut butter', 'almond butter', 'all-purpose flour', 'bread flour', 'almond flour', 'corn starch', 'cornstarch', 'bread crumbs', 'breadcrumbs', 'panko breadcrumbs',
+    'jasmine rice', 'basmati rice', 'white rice', 'brown rice', 'arborio rice', 'cauliflower rice',
+    'green beans', 'black beans', 'kidney beans', 'pinto beans', 'refried beans', 'white beans', 'cannellini beans', 'garbanzo beans', 'chickpeas', 'snap peas', 'snow peas', 'brussels sprouts', 'bok choy', 'napa cabbage',
+    'parmesan cheese', 'mozzarella cheese', 'cheddar cheese', 'feta cheese', 'goat cheese', 'cotija cheese', 'monterey jack', 'pepper jack', 'swiss cheese', 'gruyere', 'pecorino',
+    'unsalted butter', 'salted butter', 'melted butter', 'dijon mustard', 'yellow mustard', 'spicy mustard', 'sesame seeds', 'pine nuts', 'chocolate chips', 'cocoa powder', 'dark chocolate', 'egg yolk', 'egg yolks', 'egg white', 'egg whites',
+    // Single-word staples
+    'parmesan', 'mozzarella', 'cheddar', 'feta', 'ricotta', 'mascarpone', 'ghee', 'butter', 'milk', 'cream', 'yogurt', 'cheese', 'eggs', 'egg',
+    'chicken', 'beef', 'steak', 'pork', 'bacon', 'sausage', 'ham', 'prosciutto', 'pancetta', 'turkey', 'lamb', 'salmon', 'shrimp', 'prawns', 'prawn', 'tuna', 'cod', 'tilapia', 'crab', 'lobster', 'scallops', 'fish', 'tofu', 'tempeh', 'lentils',
+    'garlic', 'onion', 'onions', 'shallot', 'shallots', 'scallion', 'scallions', 'ginger', 'tomato', 'tomatoes', 'lemon', 'lemons', 'lime', 'limes', 'orange', 'avocado', 'avocados', 'cilantro', 'parsley', 'basil', 'mint', 'dill', 'chives', 'rosemary', 'thyme', 'oregano', 'sage', 'tarragon',
+    'carrot', 'carrots', 'celery', 'jalapeno', 'jalapenos', 'serrano', 'habanero', 'spinach', 'kale', 'arugula', 'lettuce', 'cucumber', 'zucchini', 'squash', 'mushroom', 'mushrooms', 'potato', 'potatoes', 'broccoli', 'cauliflower', 'cabbage', 'corn', 'peas', 'asparagus', 'eggplant', 'radish', 'beets',
+    'apple', 'apples', 'banana', 'bananas', 'blueberries', 'strawberries', 'raspberries', 'blackberries', 'berries', 'pear', 'mango', 'pineapple', 'peach', 'cherries',
+    'pasta', 'spaghetti', 'rigatoni', 'penne', 'fettuccine', 'linguine', 'orzo', 'noodles', 'ramen', 'udon', 'lasagna', 'rice', 'quinoa', 'oats', 'bread', 'sourdough', 'baguette', 'tortilla', 'tortillas', 'pita', 'naan', 'buns', 'panko', 'couscous', 'farro', 'flour',
+    'salt', 'pepper', 'paprika', 'cumin', 'turmeric', 'cinnamon', 'nutmeg', 'cardamom', 'coriander', 'cayenne', 'chili', 'saffron', 'sumac', 'zaatar', 'bouillon',
+    'honey', 'sugar', 'vinegar', 'tamari', 'miso', 'tahini', 'mustard', 'mayonnaise', 'mayo', 'ketchup', 'sriracha', 'gochujang', 'mirin', 'sake', 'wine', 'broth', 'stock', 'olives', 'capers', 'pickles', 'walnuts', 'almonds', 'pecans', 'cashews', 'peanuts', 'pistachios', 'raisins', 'dates',
+    'msg', 'oil',
+  ])
+).sort((a, b) => b.length - a.length);
+
+function normalizeSpokenMeasurements(text: string): string {
+  return text
+    .replace(/\r\n/g, '\n')
+    .replace(/\bthree\s+quarters?\s+(?:of\s+a\s+)?/gi, '3/4 ')
+    .replace(/\btwo\s+thirds?\s+(?:of\s+a\s+)?/gi, '2/3 ')
+    .replace(/\b(?:a\s+|one\s+)?half\s+(?:of\s+)?(?:a\s+|an\s+)?/gi, '1/2 ')
+    .replace(/\b(?:a\s+|one\s+)?quarter\s+(?:of\s+)?(?:a\s+|an\s+)?/gi, '1/4 ')
+    .replace(/\b(?:a\s+|one\s+)?third\s+(?:of\s+)?(?:a\s+|an\s+)?/gi, '1/3 ')
+    .replace(/\b(?:a\s+couple(?:\s+of)?)\s+/gi, '2 ')
+    .replace(/\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/gi, (m) => SPOKEN_NUMBER_WORDS[m.toLowerCase()] || m)
+    .replace(/\b(?:an?|one)\s+(tablespoons?|tbsp|teaspoons?|tsp|cups?|ounces?|oz|pounds?|lbs?|cloves?|pinch(?:es)?|dash(?:es)?|cans?|jars?|bunch(?:es)?|sticks?|slices?|sprigs?|stalks?)\b/gi, '1 $1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeSpokenUnit(raw: string): string {
+  const u = raw.toLowerCase().replace(/\.$/, '').trim();
+  const map: Record<string, string> = {
+    tablespoon: 'tbsp',
+    tablespoons: 'tbsp',
+    teaspoon: 'tsp',
+    teaspoons: 'tsp',
+    ounce: 'oz',
+    ounces: 'oz',
+    pound: 'lb',
+    pounds: 'lb',
+    lbs: 'lb',
+    gram: 'g',
+    grams: 'g',
+    kilogram: 'kg',
+    kilograms: 'kg',
+    milliliter: 'ml',
+    milliliters: 'ml',
+    liter: 'L',
+    liters: 'L',
+  };
+  return map[u] || u;
+}
+
+export function extractIngredientsFromTranscript(transcriptText: string): Ingredient[] {
+  const raw = (transcriptText || '').trim();
+  if (!raw) return [];
+
+  const norm = normalizeSpokenMeasurements(raw);
+  const found: Array<{ pos: number; ing: Ingredient; matchedLower: string }> = [];
+  const usedKeys = new Set<string>();
+  const coveredSpans: Array<[number, number]> = [];
+
+  const isCovered = (start: number, end: number) =>
+    coveredSpans.some(([s, e]) => start < e && end > s);
+
+  const isKnownFood = (phrase: string): boolean => {
+    const lower = phrase.toLowerCase().trim();
+    if (lower.length < 3) return false;
+    return SPOKEN_FOOD_PHRASES.some((fp) => {
+      const esc = fp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`\\b${esc}\\b`, 'i').test(lower);
+    });
+  };
+
+  const stopWords = new Set([
+    'and', 'or', 'then', 'into', 'onto', 'to', 'in', 'for', 'until', 'while', 'so',
+    'that', 'which', 'with', 'before', 'after', 'once', 'when', 'over', 'from',
+    'because', 'but', 'on', 'at', 'of', 'the', 'a', 'an', 'some', 'more', 'little',
+    'bit', 'now', 'next', 'just', 'right', 'also', 'too', 'about', 'around', 'up',
+    'down', 'out', 'off', 'back', 'is', 'are', 'was', 'will', 'your', 'my', 'our',
+    'this', 'these', 'those', 'it', 'them', 'well', 'together', 'lightly', 'evenly',
+    'all', 'both', 'each', 'cook', 'sear', 'bake', 'boil', 'simmer', 'fry', 'saute',
+    'roast', 'grill', 'whisk', 'stir', 'mix', 'pour', 'add', 'put', 'toss', 'top',
+    'serve', 'let', 'make', 'cover', 'heat', 'medium', 'high', 'low', 'minute',
+    'minutes', 'min', 'mins', 'second', 'seconds', 'hour', 'hours', 'degree', 'degrees',
+  ]);
+
+  const trimTrailingStops = (phrase: string): string => {
+    const words = phrase.trim().split(/\s+/);
+    while (words.length > 0 && stopWords.has(words[words.length - 1].toLowerCase().replace(/[^a-z]/g, ''))) {
+      words.pop();
+    }
+    while (words.length > 0 && stopWords.has(words[0].toLowerCase().replace(/[^a-z]/g, ''))) {
+      words.shift();
+    }
+    return words.join(' ').trim();
+  };
+
+  // Pass A: Measured ingredients (e.g. "2 cloves of garlic", "1/2 cup chicken broth", "1 tbsp olive oil")
+  const measuredRe =
+    /\b(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?)\s*(tablespoons?|tbsp\.?|teaspoons?|tsp\.?|cups?|ounces?|oz\.?|pounds?|lbs?\.?|grams?|g|kg|ml|liters?|cloves?|pinch(?:es)?|dash(?:es)?|cans?|jars?|bunch(?:es)?|sticks?|slices?|sprigs?|stalks?)\s+(?:of\s+)?([a-zA-Z][a-zA-Z\s'-]{1,36}?)(?=[,.;!?]|\b(?:and|or|then|into|onto|to|in|for|until|while|so|that|which|with|before|after|once|when|over|from|because|but|at|on|right|now|next|whisk|stir|mix|pour|add|cook|bake|simmer|sear|fry|top|serve|let|cover|heat)\b|$)/gi;
+
+  let m: RegExpExecArray | null;
+  while ((m = measuredRe.exec(norm)) !== null) {
+    const qtyRaw = m[1].trim();
+    const unit = normalizeSpokenUnit(m[2]);
+    let item = trimTrailingStops(m[3].replace(/^(?:fresh|dried|frozen|cold|warm|hot|softened|melted|chopped|diced|minced|sliced|grated|shredded)\s+/i, (adj) => adj));
+    const prepMatch = item.match(/\b(minced|diced|chopped|sliced|grated|shredded|melted|softened|crushed)\b/i);
+    if (item.split(/\s+/).length > 4) {
+      item = item.split(/\s+/).slice(0, 4).join(' ');
+    }
+    item = trimTrailingStops(item);
+    if (!item || !isKnownFood(item)) continue;
+    if (isLikelyOcrGibberish(item) || isNonIngredientMetaLine(item)) continue;
+
+    const amount = parseLooseNumber(qtyRaw);
+    const key = item.toLowerCase();
+    if (!Number.isFinite(amount) || amount <= 0 || usedKeys.has(key)) continue;
+
+    usedKeys.add(key);
+    coveredSpans.push([m.index, m.index + m[0].length]);
+    found.push({
+      pos: m.index,
+      matchedLower: key,
+      ing: {
+        id: makeId('ing'),
+        amount,
+        unit,
+        item,
+        prepNote: prepMatch ? prepMatch[1].toLowerCase() : '',
+        aisle: classifyAisle(item),
+      },
+    });
+  }
+
+  // Pass B: Counted whole food items (e.g. "2 eggs", "1 large onion", "1 diced onion", "3 chicken thighs")
+  const countedRe =
+    /\b([1-9]|1[0-2])\s+(?:(small|medium|large|whole|fresh|ripe|boneless|skinless)\s+)?(?:(diced|minced|chopped|sliced|grated|shredded|crushed|peeled)\s+)?([a-zA-Z]+(?:\s+[a-zA-Z]+){0,2})/gi;
+  while ((m = countedRe.exec(norm)) !== null) {
+    if (isCovered(m.index, m.index + m[0].length)) continue;
+    const qty = Number(m[1]);
+    const sizeAdj = m[2] ? m[2].toLowerCase() : '';
+    const prepAdj = m[3] ? m[3].toLowerCase() : '';
+    const candidateRaw = trimTrailingStops(m[4]);
+    if (!candidateRaw) continue;
+    // Skip time/temp counts ("4 minutes", "2 hours", "3 seconds")
+    if (/^(?:mins?|minutes?|secs?|seconds?|hrs?|hours?|days?|degrees?|times?|pieces?|steps?|sides?|batches?|minutes)\b/i.test(candidateRaw)) {
+      continue;
+    }
+
+    const lowerCand = candidateRaw.toLowerCase();
+    const matchedPhrase = SPOKEN_FOOD_PHRASES.find((fp) => {
+      const esc = fp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`^${esc}\\b`, 'i').test(lowerCand);
+    });
+    if (!matchedPhrase) continue;
+    if (matchedPhrase === 'oil' || matchedPhrase === 'salt' || matchedPhrase === 'pepper' || matchedPhrase === 'water') continue;
+    if (usedKeys.has(matchedPhrase)) continue;
+
+    // Avoid grabbing a generic word if a measured ingredient already mentions it (e.g. "chicken broth" vs "chicken")
+    if (found.some((f) => f.matchedLower.includes(matchedPhrase))) continue;
+
+    const displayItem = sizeAdj ? `${sizeAdj} ${matchedPhrase}` : matchedPhrase;
+    usedKeys.add(matchedPhrase);
+    coveredSpans.push([m.index, m.index + m[0].length]);
+    found.push({
+      pos: m.index,
+      matchedLower: matchedPhrase,
+      ing: {
+        id: makeId('ing'),
+        amount: qty,
+        unit: '',
+        item: displayItem,
+        prepNote: prepAdj,
+        aisle: classifyAisle(displayItem),
+      },
+    });
+  }
+
+  // Pass C: Unmeasured named ingredients spoken in the video (longest phrases first)
+  // Compute sentence ranges inside norm so coveredSpans indices stay 100% aligned
+  const nonIngredientSentenceRe =
+    /^(?:today\b|here\s+is\s+my\b|here['’]s\s+my\b|by\s+the\s+way\b|check\s+out\b|follow\s+me\b|let\s+me\s+know\b|gotta\s+love\b|there['’]s\s+a\s+slight\b|i\s+use\s+it\s+for\b|it['’]s\s+the\b)/i;
+  const skippedRanges: Array<[number, number]> = [];
+  const sentenceRe = /[^.!?]+(?:[.!?]+|$)/g;
+  let sm: RegExpExecArray | null;
+  while ((sm = sentenceRe.exec(norm)) !== null) {
+    const sent = sm[0].trim();
+    if (
+      nonIngredientSentenceRe.test(sent) ||
+      /\b(?:compared\s+to|profile\s+page|link\s+in\s+bio|homemade\s+recipes|taste\s+the\s+same)\b/i.test(sent)
+    ) {
+      skippedRanges.push([sm.index, sm.index + sm[0].length]);
+    }
+  }
+  const isInSkippedSentence = (pos: number) => skippedRanges.some(([s, e]) => pos >= s && pos < e);
+
+  const lowerNorm = norm.toLowerCase();
+  const singleGenericSkip = new Set(['oil', 'pepper', 'salt', 'stock', 'broth', 'sugar', 'cheese', 'cream', 'beans', 'rice', 'sauce', 'vinegar', 'mustard', 'butter', 'milk']);
+  for (const phrase of SPOKEN_FOOD_PHRASES) {
+    const esc = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(`\\b${esc}\\b`, 'gi');
+    let match: RegExpExecArray | null;
+    let picked: { start: number; end: number } | null = null;
+    while ((match = re.exec(lowerNorm)) !== null) {
+      const start = match.index;
+      const end = start + match[0].length;
+      if (isInSkippedSentence(start) || isCovered(start, end)) continue;
+      picked = { start, end };
+      break;
+    }
+    if (!picked) continue;
+
+    // Skip if already covered as a substring of a more specific ingredient (e.g. "garlic" inside "garlic powder")
+    if (found.some((f) => f.matchedLower.includes(phrase) || (phrase.includes(f.matchedLower) && singleGenericSkip.has(phrase)))) {
+      continue;
+    }
+    if (usedKeys.has(phrase)) continue;
+
+    usedKeys.add(phrase);
+    const displayItem = phrase === 'msg' ? 'MSG' : phrase;
+    coveredSpans.push([picked.start, picked.end]);
+    found.push({
+      pos: picked.start,
+      matchedLower: phrase,
+      ing: {
+        id: makeId('ing'),
+        amount: null,
+        unit: '',
+        item: displayItem,
+        prepNote: '',
+        aisle: classifyAisle(phrase),
+      },
+    });
+  }
+
+  return found
+    .sort((a, b) => a.pos - b.pos)
+    .map((f) => f.ing)
+    .slice(0, 24);
+}
+
+// --- Merge Caption, OCR, and Transcript Sources (Caption Ingredients Always Win) ---
+export function mergeRecipeSources(input: {
+  captionText?: string;
+  ocrText?: string;
+  transcriptText?: string;
+  sourceUrl?: string;
+  title?: string;
+  creatorHandle?: string;
+  extractionSource?: 'caption' | 'blog' | 'ocr';
+}): {
+  draft: RecipeDraft;
+  usedCaptionIngredients: boolean;
+  ingredientSource: 'caption' | 'ocr' | 'transcript' | 'mixed' | 'none';
+} {
+  const captionText = (input.captionText || '').trim();
+  const ocrText = (input.ocrText || '').trim();
+  const transcriptText = (input.transcriptText || '').trim();
+
+  const captionParsed = captionText
+    ? parseCaptionToRecipe(captionText, {
+        sourceUrl: input.sourceUrl,
+        title: input.title,
+        creatorHandle: input.creatorHandle,
+        extractionSource: input.extractionSource || 'caption',
+      })
+    : null;
+
+  const usedCaptionIngredients = Boolean(captionParsed && captionParsed.ingredients.length > 0);
+
+  const ignorePromoRegex =
+    /^(?:save this|follow (?:me|for)|comment ["']?recipe|link in bio|drop a |like &|share this|tag a friend|tried this recipe\??|mention @)/i;
+  const ingHeaderRegex =
+    /^(?:ingredients?|what you(?:'ll| will)? need|for the (?:sauce|marinade|base|topping|bowl|glaze|crumble|dressing)|you(?:'ll| will) need)\s*:?\s*$/i;
+  const stepHeaderRegex =
+    /^(?:instructions?|directions?|method|steps?|how to make|preparation|to make|to assemble)\s*:?\s*$/i;
+
+  // Strictly parse OCR text separately so background noise/dialogue never pollutes ingredients
+  const ocrIngredients: Ingredient[] = [];
+  const ocrSteps: RecipeStep[] = [];
+  const seenOcrIngs = new Set<string>();
+  const seenOcrSteps = new Set<string>();
+  let ocrTitleCandidate = '';
+
+  if (ocrText) {
+    let ocrMode: 'intro' | 'ingredients' | 'steps' = 'intro';
+    const rawOcrLines = ocrText
+      .replace(/\r\n/g, '\n')
+      .split('\n')
+      .map((l) => cleanOcrLine(l))
+      .filter((l) => l.length >= 3);
+
+    for (const line of rawOcrLines) {
+      if (ignorePromoRegex.test(line)) continue;
+      if (ingHeaderRegex.test(line)) {
+        ocrMode = 'ingredients';
+        continue;
+      }
+      if (stepHeaderRegex.test(line)) {
+        ocrMode = 'steps';
+        continue;
+      }
+      if (isLikelyOcrGibberish(line) || isNonIngredientMetaLine(line)) continue;
+
+      if (/^ingredients?\s*:/i.test(line)) {
+        ocrMode = 'ingredients';
+        const rest = cleanOcrLine(line.replace(/^ingredients?\s*:/i, ''));
+        if (rest && !isLikelyOcrGibberish(rest) && !isLikelySpokenDialogueLine(rest) && looksLikeMeasuredIngredient(rest)) {
+          const parsed = parseSingleIngredientLine(rest);
+          if (parsed) {
+            const key = `${parsed.amount ?? ''}|${parsed.unit.toLowerCase()}|${parsed.item.toLowerCase()}`;
+            if (!seenOcrIngs.has(key)) {
+              seenOcrIngs.add(key);
+              ocrIngredients.push(parsed);
+            }
+          }
+        }
+        continue;
+      }
+
+      if (looksLikeMeasuredIngredient(line)) {
+        if (!usedCaptionIngredients) {
+          const parsed = parseSingleIngredientLine(line);
+          if (parsed) {
+            const key = `${parsed.amount ?? ''}|${parsed.unit.toLowerCase()}|${parsed.item.toLowerCase()}`;
+            if (!seenOcrIngs.has(key)) {
+              seenOcrIngs.add(key);
+              ocrIngredients.push(parsed);
+            }
+          }
+        }
+        continue;
+      }
+
+      if (ocrMode === 'ingredients' && !usedCaptionIngredients) {
+        // Inside an explicit OCR "Ingredients:" section, allow short clean non-dialogue food items
+        const wordCount = line.split(/\s+/).length;
+        if (
+          !isLikelySpokenDialogueLine(line) &&
+          wordCount <= 6 &&
+          !/[.!?]$/.test(line) &&
+          (COOKING_UNIT_REGEX.test(line) || classifyAisle(line) !== 'Other')
+        ) {
+          const parsed = parseSingleIngredientLine(line);
+          if (parsed) {
+            const key = `${parsed.amount ?? ''}|${parsed.unit.toLowerCase()}|${parsed.item.toLowerCase()}`;
+            if (!seenOcrIngs.has(key)) {
+              seenOcrIngs.add(key);
+              ocrIngredients.push(parsed);
+            }
+          }
+          continue;
+        }
+      }
+
+      const alphaWords = line.match(/[a-zA-Z]+/g) || [];
+      if (
+        !ocrTitleCandidate &&
+        ocrMode === 'intro' &&
+        !isLikelySpokenDialogueLine(line) &&
+        line.length >= 6 &&
+        line.length <= 70 &&
+        alphaWords.length >= 2 &&
+        alphaWords.every((w) => w.length >= 2) &&
+        !/[.!?,]$/.test(line)
+      ) {
+        ocrTitleCandidate = line;
+        continue;
+      }
+
+      if (line.length >= 18 && alphaWords.length >= 4) {
+        const cleanedStep = line.replace(/^(?:step\s*\d+[:.)\-]?\s*|\d+[.)]\s*)/i, '').trim();
+        const stepKey = cleanedStep.toLowerCase();
+        if (cleanedStep.length >= 12 && !seenOcrSteps.has(stepKey)) {
+          seenOcrSteps.add(stepKey);
+          ocrSteps.push({
+            order: ocrSteps.length + 1,
+            text: cleanedStep,
+            durationSeconds: detectStepDurationSeconds(cleanedStep),
+          });
+        }
+      }
+    }
+  }
+
+  // Parse spoken transcript into candidate steps AND (when caption/OCR lack ingredients) spoken ingredients
+  const transcriptSteps: RecipeStep[] = [];
+  const promoBanterRe =
+    /\b(?:check out my profile|link in bio|profile page|follow (?:me|for)|let me know how i did|brand and it is|gotta love that stuff|taste the same|slight color difference)\b/i;
+  if (transcriptText) {
+    const rawParts = transcriptText.includes('\n')
+      ? transcriptText.split('\n')
+      : transcriptText.split(/(?<=[.!?])\s+/);
+    const seenTr = new Set<string>();
+    for (const raw of rawParts) {
+      const cleaned = cleanOcrLine(raw);
+      if (cleaned.length < 18) continue;
+      if (
+        ignorePromoRegex.test(cleaned) ||
+        promoBanterRe.test(cleaned) ||
+        isNonIngredientMetaLine(cleaned) ||
+        isLikelyOcrGibberish(cleaned)
+      ) {
+        continue;
+      }
+      const alphaWords = cleaned.match(/[a-zA-Z]+/g) || [];
+      if (alphaWords.length < 4) continue;
+      const key = cleaned.toLowerCase();
+      if (!seenTr.has(key)) {
+        seenTr.add(key);
+        transcriptSteps.push({
+          order: transcriptSteps.length + 1,
+          text: cleaned,
+          durationSeconds: detectStepDurationSeconds(cleaned),
+        });
+      }
+    }
+  }
+
+  // Choose ingredients with clear priority:
+  // 1) Caption ingredients (always win when present)
+  // 2) Clean OCR ingredients (merged with spoken transcript if OCR only caught 1-2 items)
+  // 3) Spoken transcript ingredients (when caption and OCR have no valid ingredients)
+  let finalIngredients: Ingredient[] = [];
+  let ingredientSource: 'caption' | 'ocr' | 'transcript' | 'mixed' | 'none' = 'none';
+
+  if (usedCaptionIngredients) {
+    finalIngredients = captionParsed!.ingredients;
+    ingredientSource = 'caption';
+  } else {
+    const transcriptIngredients = transcriptText ? extractIngredientsFromTranscript(transcriptText) : [];
+    if (ocrIngredients.length >= 3) {
+      finalIngredients = ocrIngredients;
+      ingredientSource = 'ocr';
+    } else if (ocrIngredients.length > 0 && transcriptIngredients.length > 0) {
+      const existingLower = ocrIngredients.map((i) => i.item.toLowerCase());
+      const extras = transcriptIngredients.filter((ti) => {
+        const tl = ti.item.toLowerCase();
+        return !existingLower.some((el) => el.includes(tl) || tl.includes(el));
+      });
+      finalIngredients = extras.length > 0 ? [...ocrIngredients, ...extras] : ocrIngredients;
+      ingredientSource = extras.length > 0 ? 'mixed' : 'ocr';
+    } else if (ocrIngredients.length > 0) {
+      finalIngredients = ocrIngredients;
+      ingredientSource = 'ocr';
+    } else if (transcriptIngredients.length > 0) {
+      finalIngredients = transcriptIngredients;
+      ingredientSource = 'transcript';
+    }
+  }
+
+  const pickCleanTitle = (...candidates: Array<string | undefined>): string => {
+    for (const c of candidates) {
+      const t = cleanOcrLine(c || '');
+      if (!t || t.toLowerCase() === 'untitled reel recipe') continue;
+      if (isLikelyOcrGibberish(t) || isNonIngredientMetaLine(t) || looksLikeMeasuredIngredient(t)) continue;
+      return t;
+    }
+    return 'Untitled Reel Recipe';
+  };
+
+  const finalSteps =
+    captionParsed && captionParsed.steps.length > 0
+      ? captionParsed.steps
+      : transcriptSteps.length > 0
+        ? transcriptSteps
+        : ocrSteps;
+
+  const finalTitle = pickCleanTitle(input.title, captionParsed?.title, ocrTitleCandidate);
+  const finalTags = captionParsed?.tags ? [...captionParsed.tags] : [];
+
+  const draft: RecipeDraft = {
+    title: finalTitle,
+    description: captionParsed?.description || '',
+    sourceUrl: (input.sourceUrl || captionParsed?.sourceUrl || '').trim(),
+    creatorHandle: (captionParsed?.creatorHandle || input.creatorHandle || '').trim(),
+    extractionSource: input.extractionSource || (usedCaptionIngredients ? 'caption' : 'ocr'),
+    coverImageKey: suggestCoverKey(finalTitle, finalIngredients, finalTags),
+    prepMinutes: captionParsed?.prepMinutes,
+    cookMinutes: captionParsed?.cookMinutes,
+    baseServings: captionParsed?.baseServings || 4,
+    ingredients: finalIngredients,
+    steps: finalSteps,
+    nutrition: captionParsed?.nutrition,
+    tags: finalTags.slice(0, 6),
+    collectionIds: [],
+    isFavorite: false,
+    notes: captionParsed?.notes || '',
+  };
+
+  return { draft, usedCaptionIngredients, ingredientSource };
 }
 
 // Suggest the best cookbook illustration key based on dish title, tags, and main ingredients (0 tokens)

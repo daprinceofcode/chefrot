@@ -18,8 +18,11 @@ import type { Aisle, Collection, Ingredient, RecipeDraft, RecipeStep } from '../
 import { AISLES } from '../types';
 import {
   classifyAisle,
+  cleanOcrLine,
   detectStepDurationSeconds,
+  isLikelyOcrGibberish,
   makeId,
+  mergeRecipeSources,
   parseCaptionToRecipe,
   parseSingleIngredientLine,
   suggestCoverKey,
@@ -409,7 +412,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         return;
       }
 
-      const parsed = parseCaptionToRecipe(combined, {
+      const { draft: parsed, usedCaptionIngredients, ingredientSource } = mergeRecipeSources({
+        captionText: caption,
+        ocrText: ocr,
+        transcriptText: transcript,
         sourceUrl: data.sourceUrl || urlInput.trim(),
         title: data.title || '',
         creatorHandle: data.creatorHandle || '',
@@ -418,7 +424,15 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       setDraft(parsed);
       setNotice(null);
       setStage('preview');
-      onToast('Processed video on your server!');
+      onToast(
+        usedCaptionIngredients
+          ? 'Used caption ingredients + video steps!'
+          : ingredientSource === 'transcript'
+            ? 'Pulled ingredients & steps from video speech!'
+            : ingredientSource === 'mixed'
+              ? 'Combined on-screen & spoken ingredients!'
+              : 'Processed video on your server!'
+      );
     } catch {
       if (isOpenRef.current) {
         setNotice({
@@ -505,10 +519,17 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         const result = await worker.recognize(canvas);
-        const lines = result.data.text
-          .split('\n')
-          .map((l) => l.replace(/[^\w\s.,:;!?'"/()°%½¼¾⅓⅔–-]/g, '').trim())
-          .filter((l) => l.length >= 4 && /[a-zA-Z]{2,}/.test(l));
+        const ocrData = result.data as {
+          text: string;
+          lines?: Array<{ text: string; confidence: number }>;
+        };
+        const rawLines =
+          Array.isArray(ocrData.lines) && ocrData.lines.length > 0
+            ? ocrData.lines.filter((ln) => ln.confidence >= 68).map((ln) => ln.text)
+            : ocrData.text.split('\n');
+        const lines = rawLines
+          .map((l) => cleanOcrLine(l.replace(/[^\w\s.,:;!?'"/()°%½¼¾⅓⅔–-]/g, '')))
+          .filter((l) => l.length >= 4 && !isLikelyOcrGibberish(l));
 
         for (const line of lines) {
           const key = line.toLowerCase().replace(/\s+/g, ' ');
@@ -524,8 +545,9 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         return;
       }
 
-      const combined = [captionInput.trim(), collectedLines.join('\n')].filter(Boolean).join('\n');
-      setOcrRawText(collectedLines.join('\n'));
+      const ocrJoined = collectedLines.join('\n');
+      const combined = [captionInput.trim(), ocrJoined].filter(Boolean).join('\n');
+      setOcrRawText(ocrJoined);
 
       if (!combined.trim()) {
         setNotice({
@@ -535,13 +557,19 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         return;
       }
 
-      const parsed = parseCaptionToRecipe(combined, {
+      const { draft: parsed, usedCaptionIngredients } = mergeRecipeSources({
+        captionText: captionInput.trim(),
+        ocrText: ocrJoined,
         sourceUrl: urlInput.trim(),
         extractionSource: 'ocr',
       });
       setDraft(parsed);
       setStage('preview');
-      onToast(`Scanned ${frameTimes.length} frames locally!`);
+      onToast(
+        usedCaptionIngredients
+          ? 'Used caption ingredients + scanned steps!'
+          : `Scanned ${frameTimes.length} frames locally!`
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Local OCR failed on this video.';
       setNotice({ kind: 'warn', text: msg });

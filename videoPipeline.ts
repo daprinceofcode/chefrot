@@ -265,23 +265,96 @@ async function runFrameOcr(videoPath: string, tempDir: string): Promise<string> 
   const seen = new Set<string>();
   const collected: string[] = [];
 
+  const SHORT_FOOD_WORDS = new Set([
+    'egg', 'ham', 'oil', 'pie', 'tea', 'jam', 'oat', 'nut', 'pea', 'cod', 'fig', 'rye',
+    'gin', 'rum', 'ice', 'soy', 'yam', 'bun', 'dip', 'rub', 'ale', 'thy', 'bay', 'msg',
+  ]);
+  const SHORT_ALLOWED_CAPS = new Set([
+    'TSP', 'TBSP', 'MSG', 'BBQ', 'BLT', 'IPA', 'OZ', 'LB', 'LBS', 'ML', 'KG', 'CUP', 'CUPS', 'MIN', 'MAX',
+  ]);
+  const COMMON_TWO_LETTER_WORDS = new Set([
+    'in', 'on', 'at', 'to', 'of', 'by', 'or', 'no', 'so', 'go', 'up', 'an', 'as', 'is', 'it', 'be', 'do', 'my', 'we', 'us',
+  ]);
+
+  const cleanAndKeepLine = (raw: string): string | null => {
+    const l = raw
+      .replace(/[^\w\s.,:;!?'"/()°%½¼¾⅓⅔–-]/g, '')
+      .replace(/^[\s•·\-–—*◦▪)\]}\\|/_~`'^.,;:!+]+/, '')
+      .replace(/[\s(\[{\\|/_~`'^]+$/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (l.length < 4) return null;
+    if (/^(?:title|subtitle|font|style|filter|audio|sound|original audio|music|track|sticker|caption|watermark)\s*:/i.test(l)) {
+      return null;
+    }
+    const withoutListNum = l.replace(/^\d+[.)]\s+/, '').trim();
+    if (withoutListNum.length < 3) return null;
+    const alphaWords = withoutListNum.match(/[a-zA-Z]+/g) || [];
+    if (!alphaWords.some((w) => w.length >= 3)) return null;
+    const hasDigit = /\d/.test(withoutListNum);
+    if (!hasDigit && alphaWords.length === 1 && alphaWords[0].length <= 3) {
+      if (!SHORT_FOOD_WORDS.has(alphaWords[0].toLowerCase())) return null;
+    }
+    if (!hasDigit && alphaWords.length === 2) {
+      const maxLen = Math.max(alphaWords[0].length, alphaWords[1].length);
+      const minLen = Math.min(alphaWords[0].length, alphaWords[1].length);
+      if (minLen === 1) return null;
+      const shorter = alphaWords[0].length <= alphaWords[1].length ? alphaWords[0] : alphaWords[1];
+      if (minLen === 2 && !COMMON_TWO_LETTER_WORDS.has(shorter.toLowerCase())) return null;
+      if (maxLen <= 3 && minLen <= 2) return null;
+      const w0 = alphaWords[0];
+      const w1 = alphaWords[1];
+      const w0AllCaps = w0.length >= 2 && w0.length <= 4 && w0 === w0.toUpperCase() && !SHORT_ALLOWED_CAPS.has(w0);
+      const w1AllCaps = w1.length >= 2 && w1.length <= 4 && w1 === w1.toUpperCase() && !SHORT_ALLOWED_CAPS.has(w1);
+      if ((w0 === w0.toLowerCase() && w1AllCaps) || (w1 === w1.toLowerCase() && w0AllCaps)) return null;
+    }
+    if (alphaWords.length >= 3) {
+      const shortCount = alphaWords.filter((w) => w.length <= 2).length;
+      if (shortCount / alphaWords.length >= 0.55) return null;
+    }
+    if (/(?:\b[a-zA-Z]\s+){2,}[a-zA-Z]\b/.test(withoutListNum)) return null;
+    const alnum = (withoutListNum.match(/[a-zA-Z0-9]/g) || []).length;
+    const nonSpace = withoutListNum.replace(/\s/g, '').length;
+    if (nonSpace > 0 && alnum / nonSpace < 0.62) return null;
+    return l;
+  };
+
   for (const file of files) {
     try {
       const { stdout } = await execFileAsync(
         'tesseract',
-        [path.join(framesDir, file), 'stdout', '--psm', '6'],
-        { timeout: 15_000, maxBuffer: 2 * 1024 * 1024 }
+        [path.join(framesDir, file), 'stdout', '--psm', '6', 'tsv'],
+        { timeout: 15_000, maxBuffer: 4 * 1024 * 1024 }
       );
-      const lines = stdout
-        .split('\n')
-        .map((l) => l.replace(/[^\w\s.,:;!?'"/()°%½¼¾⅓⅔–-]/g, '').trim())
-        .filter((l) => l.length >= 4 && /[a-zA-Z]{2,}/.test(l));
 
-      for (const line of lines) {
-        const key = line.toLowerCase().replace(/\s+/g, ' ');
+      // Group high-confidence words (conf >= 65) back into OCR lines using TSV columns:
+      // level(0) page(1) block(2) par(3) line(4) word(5) left(6) top(7) width(8) height(9) conf(10) text(11)
+      const grouped = new Map<string, Array<{ text: string; conf: number }>>();
+      const rows = stdout.split('\n').slice(1);
+      for (const row of rows) {
+        const cols = row.split('\t');
+        if (cols.length < 12) continue;
+        const level = cols[0];
+        if (level !== '5') continue;
+        const conf = Number(cols[10]);
+        const text = cols.slice(11).join('\t').trim();
+        if (!text || !Number.isFinite(conf) || conf < 65) continue;
+        const key = `${cols[2]}_${cols[3]}_${cols[4]}`;
+        const list = grouped.get(key) || [];
+        list.push({ text, conf });
+        grouped.set(key, list);
+      }
+
+      for (const words of grouped.values()) {
+        const avgConf = words.reduce((sum, w) => sum + w.conf, 0) / words.length;
+        if (avgConf < 70) continue;
+        const joined = words.map((w) => w.text).join(' ');
+        const cleaned = cleanAndKeepLine(joined);
+        if (!cleaned) continue;
+        const key = cleaned.toLowerCase().replace(/\s+/g, ' ');
         if (!seen.has(key)) {
           seen.add(key);
-          collected.push(line);
+          collected.push(cleaned);
         }
       }
     } catch {
