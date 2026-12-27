@@ -191,16 +191,39 @@ const COOKING_UNIT_REGEX =
 function looksLikeMeasuredIngredient(raw: string): boolean {
   const line = cleanOcrLine(raw);
   if (!line || isNonIngredientMetaLine(line) || isLikelyOcrGibberish(line)) return false;
-  // Starts with quantity (digit or fraction) + either a unit or a food word
-  const hasLeadingQty = /^(?:\d+(?:\s+\d+\/\d+|\s*[¼½¾⅓⅔⅛]|\/\d+|\.\d+)?|[¼½¾⅓⅔⅛])\s+[a-zA-Z]/.test(
-    line
-  );
-  if (!hasLeadingQty) return false;
+
+  // Normalize OCR-spaced fractions like "1 / 2 cup" -> "1/2 cup" for matching
+  const norm = line.replace(/(\d+)\s*\/\s*(\d+)/g, '$1/$2');
+
   // Avoid numbered instructions like "1. Heat the oil in a large pan for 3 minutes"
-  if (/^\d+[.)]\s+[A-Z][a-z]+\s+\S+\s+\S+\s+\S+/.test(line) && line.length > 38) return false;
-  if (COOKING_UNIT_REGEX.test(line)) return true;
-  // Short counted item like "2 eggs", "3 avocados", "1 large onion"
-  return line.split(/\s+/).length <= 5 && !/[.!?]$/.test(line);
+  if (/^\d+[.)]\s+[A-Z][a-z]+\s+\S+\s+\S+\s+\S+/.test(norm) && norm.length > 38) return false;
+
+  // Case 1: Leading quantity with optional space before a cooking unit (e.g. "300g chicken", "2tbsp olive oil", "1/2cup milk", "2 tbsp oil")
+  const hasLeadingQtyCompactOrSpaced =
+    /^(?:\d+(?:\s+\d+\/\d+|\s*[¼½¾⅓⅔⅛]|\/\d+|\.\d+|\s*[-–]\s*\d+)?|[¼½¾⅓⅔⅛])\s*[a-zA-Z]/.test(norm);
+  if (hasLeadingQtyCompactOrSpaced && COOKING_UNIT_REGEX.test(norm)) {
+    return true;
+  }
+
+  // Case 2: Leading quantity with space for short counted items (e.g. "2 eggs", "3 avocados", "1 large onion")
+  const hasLeadingQtySpaced =
+    /^(?:\d+(?:\s+\d+\/\d+|\s*[¼½¾⅓⅔⅛]|\/\d+|\.\d+|\s*[-–]\s*\d+)?|[¼½¾⅓⅔⅛])\s+[a-zA-Z]/.test(norm);
+  if (hasLeadingQtySpaced && norm.split(/\s+/).length <= 5 && !/[.!?]$/.test(norm)) {
+    return true;
+  }
+
+  // Case 3: Trailing quantity + cooking unit (common on Reel overlays: "Olive oil - 2 tbsp", "Chicken: 1 lb", "Garlic (3 cloves)")
+  if (
+    norm.split(/\s+/).length <= 7 &&
+    !/[.!?]$/.test(norm) &&
+    /(?:^|[\s:–\-,(])(?:\d+(?:\s+\d+\/\d+|\s*[¼½¾⅓⅔⅛]|\/\d+|\.\d+)?|[¼½¾⅓⅔⅛])\s*(?:tsp|tbsp|teaspoons?|tablespoons?|cups?|oz|ounces?|lb|lbs|pounds?|g|grams?|kg|ml|l|liters?|cloves?|pinch(?:es)?|dash(?:es)?|cans?|jars?|bunch(?:es)?|slices?|sticks?|sprigs?|stalks?)\.?(?:$|[)\s,])/i.test(
+      norm
+    )
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 // --- Clean Single Ingredient Line with parse-ingredient ---
@@ -216,7 +239,13 @@ export function parseSingleIngredientLine(rawLine: string): Ingredient | null {
   if (isLikelySpokenDialogueLine(cleaned)) return null;
 
   try {
-    const results = parseIngredient(cleaned);
+    // Reorder trailing parenthesized quantities (e.g. "Garlic (3 cloves)" -> "3 cloves Garlic")
+    const normFrac = cleaned.replace(/(\d+)\s*\/\s*(\d+)/g, '$1/$2');
+    const parenQtyMatch = normFrac.match(
+      /^([^(]+?)\s*\(\s*((?:\d+(?:\s+\d+\/\d+|\s*[¼½¾⅓⅔⅛]|\/\d+|\.\d+)?|[¼½¾⅓⅔⅛])\s*(?:tsp|tbsp|teaspoons?|tablespoons?|cups?|oz|ounces?|lb|lbs|pounds?|g|grams?|kg|ml|l|liters?|cloves?|pinch(?:es)?|dash(?:es)?|cans?|jars?|bunch(?:es)?|slices?|sticks?|sprigs?|stalks?)\.?)\s*\)$/i
+    );
+    const forParse = parenQtyMatch ? `${parenQtyMatch[2]} ${parenQtyMatch[1].trim()}` : normFrac;
+    const results = parseIngredient(forParse);
     if (results.length > 0) {
       const first = results[0];
       let description = cleanOcrLine(first.description || cleaned);
@@ -1299,19 +1328,35 @@ export function mergeRecipeSources(input: {
     ingredientSource = 'caption';
   } else {
     const transcriptIngredients = transcriptText ? extractIngredientsFromTranscript(transcriptText) : [];
-    if (ocrIngredients.length >= 3) {
-      finalIngredients = ocrIngredients;
+    // If OCR found unmeasured ingredient names (e.g. "olive oil"), upgrade their amount/unit
+    // when the spoken transcript mentions the same ingredient WITH a quantity.
+    const enrichedOcr =
+      transcriptIngredients.length > 0
+        ? ocrIngredients.map((oi) => {
+            if (oi.amount !== null) return oi;
+            const ol = oi.item.toLowerCase();
+            const match = transcriptIngredients.find((ti) => {
+              if (ti.amount === null) return false;
+              const tl = ti.item.toLowerCase();
+              return tl === ol || tl.includes(ol) || ol.includes(tl);
+            });
+            return match ? { ...oi, amount: match.amount, unit: match.unit || oi.unit } : oi;
+          })
+        : ocrIngredients;
+
+    if (enrichedOcr.length >= 3) {
+      finalIngredients = enrichedOcr;
       ingredientSource = 'ocr';
-    } else if (ocrIngredients.length > 0 && transcriptIngredients.length > 0) {
-      const existingLower = ocrIngredients.map((i) => i.item.toLowerCase());
+    } else if (enrichedOcr.length > 0 && transcriptIngredients.length > 0) {
+      const existingLower = enrichedOcr.map((i) => i.item.toLowerCase());
       const extras = transcriptIngredients.filter((ti) => {
         const tl = ti.item.toLowerCase();
         return !existingLower.some((el) => el.includes(tl) || tl.includes(el));
       });
-      finalIngredients = extras.length > 0 ? [...ocrIngredients, ...extras] : ocrIngredients;
+      finalIngredients = extras.length > 0 ? [...enrichedOcr, ...extras] : enrichedOcr;
       ingredientSource = extras.length > 0 ? 'mixed' : 'ocr';
-    } else if (ocrIngredients.length > 0) {
-      finalIngredients = ocrIngredients;
+    } else if (enrichedOcr.length > 0) {
+      finalIngredients = enrichedOcr;
       ingredientSource = 'ocr';
     } else if (transcriptIngredients.length > 0) {
       finalIngredients = transcriptIngredients;

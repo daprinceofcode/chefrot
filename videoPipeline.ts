@@ -327,18 +327,23 @@ async function runFrameOcr(videoPath: string, tempDir: string): Promise<string> 
         { timeout: 15_000, maxBuffer: 4 * 1024 * 1024 }
       );
 
-      // Group high-confidence words (conf >= 65) back into OCR lines using TSV columns:
-      // level(0) page(1) block(2) par(3) line(4) word(5) left(6) top(7) width(8) height(9) conf(10) text(11)
+      // Group TSV words by line: level(0) page(1) block(2) par(3) line(4) word(5) left(6) top(7) width(8) height(9) conf(10) text(11)
+      // Tesseract often scores short digits/fractions (e.g. "1", "2", "1/2", "½") lower than neighboring words,
+      // so qualify the line using high-confidence anchor words (conf >= 65, avg >= 70) while retaining
+      // numeric/fraction/unit tokens (conf >= 20) on that same line so ingredient quantities aren't dropped.
+      const qtyOrUnitRe = /^(?:~?(?:\d+(?:\s*[\/.\-–]\s*\d+)?[¼½¾⅓⅔⅛]*|[¼½¾⅓⅔⅛]+)(?:g|gr|grams?|kg|ml|l|oz|ounces?|lb|lbs|pounds?|tsp|tbsp|teaspoons?|tablespoons?|cups?)?\.?|(?:tsp|tbsp|teaspoons?|tablespoons?|cups?|oz|ounces?|lb|lbs|pounds?|g|gr|grams?|kg|ml|l|cloves?|pinch|dash)\.?)$/i;
       const grouped = new Map<string, Array<{ text: string; conf: number }>>();
       const rows = stdout.split('\n').slice(1);
       for (const row of rows) {
         const cols = row.split('\t');
         if (cols.length < 12) continue;
-        const level = cols[0];
-        if (level !== '5') continue;
+        if (cols[0] !== '5') continue;
         const conf = Number(cols[10]);
         const text = cols.slice(11).join('\t').trim();
-        if (!text || !Number.isFinite(conf) || conf < 65) continue;
+        if (!text || !Number.isFinite(conf) || conf < 20) continue;
+        const tokenForQtyCheck = text.replace(/^[([{"':;]+|[)\]}"',:;]+$/g, '');
+        const isKeepCandidate = conf >= 65 || (tokenForQtyCheck.length > 0 && qtyOrUnitRe.test(tokenForQtyCheck));
+        if (!isKeepCandidate) continue;
         const key = `${cols[2]}_${cols[3]}_${cols[4]}`;
         const list = grouped.get(key) || [];
         list.push({ text, conf });
@@ -346,8 +351,10 @@ async function runFrameOcr(videoPath: string, tempDir: string): Promise<string> 
       }
 
       for (const words of grouped.values()) {
-        const avgConf = words.reduce((sum, w) => sum + w.conf, 0) / words.length;
-        if (avgConf < 70) continue;
+        const anchors = words.filter((w) => w.conf >= 65);
+        if (anchors.length === 0) continue;
+        const avgAnchorConf = anchors.reduce((sum, w) => sum + w.conf, 0) / anchors.length;
+        if (avgAnchorConf < 70) continue;
         const joined = words.map((w) => w.text).join(' ');
         const cleaned = cleanAndKeepLine(joined);
         if (!cleaned) continue;
