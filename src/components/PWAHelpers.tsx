@@ -276,7 +276,10 @@ export const ShareSetupModal: React.FC<{ open: boolean; onClose: () => void }> =
                 </span>
                 <span className="space-y-2 block flex-1">
                   <span>
-                    Add <strong className="text-ink">Open URLs</strong>, copy and paste this address into the URL box, then tap <strong className="text-ink">URL Encoded Text</strong> right after the <code className="text-xs bg-linen px-1 rounded">=</code> sign (no space):
+                    Add <strong className="text-ink">Open URLs</strong>. Shortcuts automatically fills it with a blue <strong className="text-ink">URL Encoded Text</strong> pill—tap or press-and-hold that pill and tap <strong className="text-ink">Clear Variable</strong> to reveal the text box.
+                  </span>
+                  <span>
+                    Paste this address into the empty box, then tap <strong className="text-ink">URL Encoded Text</strong> on the bar above the keyboard right after the <code className="text-xs bg-linen px-1 rounded">=</code> sign (no space):
                   </span>
                   <span className="flex items-center gap-2">
                     <code className="text-xs text-ink bg-white border border-parchment rounded-xl px-3 py-2 break-all flex-1 select-all">

@@ -311,8 +311,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         extractionSource: 'caption',
       });
 
-      // Step 2: If no recipe in caption, check for a website link inside the caption and try pulling it
-      if (parsed.ingredients.length === 0) {
+      // Step 2: If no recipe (or no cooking steps) in caption, check for a website link inside the caption first
+      if (parsed.ingredients.length === 0 || parsed.steps.length === 0) {
         const captionLinks = extractWebsiteUrlsFromCaption(fetchedCaption);
         for (const link of captionLinks) {
           if (link === trimmedUrl) continue;
@@ -342,6 +342,32 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         if (spokenIngs.length > 0) {
           parsed.ingredients = spokenIngs;
         }
+      }
+
+      // Step 3: If no cooking steps were detected in the caption and we have a video/Reel URL,
+      // switch straight into Scan Video mode and start transcribing speech/text.
+      const isVideoUrl =
+        Boolean(trimmedUrl) &&
+        /(?:instagram\.com|tiktok\.com|youtube\.com|youtu\.be|facebook\.com|fb\.watch)/i.test(
+          trimmedUrl
+        );
+      if (parsed.steps.length === 0 && isVideoUrl) {
+        setDraft(parsed);
+        setUrlInput(trimmedUrl);
+        setMode('ocr');
+        setStage('input');
+        if (serverTools?.canFetchUrls === false) {
+          setNotice({
+            kind: 'warn',
+            text: 'No cooking steps were detected in that caption — switched to Scan Video mode.',
+          });
+          return;
+        }
+        await handleServerVideoProcess(
+          trimmedUrl,
+          'No cooking steps detected in caption — switching to Scan Video & transcribing speech/text (usually 15–60s)…'
+        );
+        return;
       }
 
       setDraft(parsed);
@@ -379,9 +405,10 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   };
 
   // Server-side Reel URL converter: downloads video, transcribes speech, and scans frames
-  const handleServerVideoProcess = async () => {
+  const handleServerVideoProcess = async (overrideUrl?: string, customNotice?: string) => {
     setNotice(null);
-    if (!urlInput.trim()) {
+    const targetUrl = (overrideUrl ?? urlInput).trim();
+    if (!targetUrl) {
       setNotice({ kind: 'warn', text: 'Paste an Instagram Reel or video URL first.' });
       return;
     }
@@ -390,14 +417,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     setBusy(true);
     setNotice({
       kind: 'info',
-      text: 'Downloading video & transcribing speech and text (usually 15–60s)…',
+      text: customNotice || 'Downloading video & transcribing speech and text (usually 15–60s)…',
     });
 
     try {
       const res = await fetch('/api/local-video/process', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: urlInput.trim() }),
+        body: JSON.stringify({ url: targetUrl }),
       });
 
       const data = await res.json();
