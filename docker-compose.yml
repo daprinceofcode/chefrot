@@ -11,9 +11,9 @@ services:
       NODE_ENV: production
       PORT: 3000
       WHISPER_CACHE_DIR: /data/whisper-cache
-      LOCAL_WHISPER_MODEL: base.en
+      LOCAL_WHISPER_MODEL: ${LOCAL_WHISPER_MODEL:-base.en}
       # Optional: set to e.g. "en" or leave blank for auto-detection
-      LOCAL_WHISPER_LANG: ""
+      LOCAL_WHISPER_LANG: ${LOCAL_WHISPER_LANG:-}
       # Optional: mount a Netscape cookies.txt file if Instagram rate-limits your IP
       # YTDLP_COOKIES_FILE: /data/cookies.txt
     volumes:

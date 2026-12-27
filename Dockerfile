@@ -1,14 +1,14 @@
 # Stage 1: Build Vite frontend and bundle Node.js server
-FROM node:20-bookworm-slim AS builder
+FROM node:22-bookworm-slim AS builder
 
 WORKDIR /app
-COPY package*.json ./
-RUN npm ci
+COPY package.json ./
+RUN npm install --legacy-peer-deps --no-audit --no-fund
 COPY . .
 RUN npm run build
 
 # Stage 2: Production runtime with ffmpeg, yt-dlp, faster-whisper (CPU), and tesseract-ocr
-FROM node:20-bookworm-slim AS runtime
+FROM node:22-bookworm-slim AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -33,8 +33,8 @@ ENV WHISPER_CACHE_DIR=/data/whisper-cache
 ENV LOCAL_WHISPER_MODEL=base.en
 
 WORKDIR /app
-COPY package*.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+COPY package.json ./
+RUN npm install --omit=dev --legacy-peer-deps --no-audit --no-fund && npm cache clean --force
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/server.js ./server.js
