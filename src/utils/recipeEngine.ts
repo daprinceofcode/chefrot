@@ -125,6 +125,9 @@ export function isLikelyOcrGibberish(raw: string): boolean {
     if (!SHORT_FOOD_WORDS.has(alphaWords[0].toLowerCase())) return true;
   }
 
+  // Allow valid short singular whole-food phrases like "an egg", "a lime", "a pear"
+  if (matchSingularWholeFood(withoutListNum)) return false;
+
   // Reject 2-word junk where one word is a stray 1-letter token (e.g. "Bate, j", "wer a", "Ye e")
   // or a random 2-letter OCR fragment (e.g. "ante eg", "al ae")
   if (!hasRealQtyDigit && alphaWords.length === 2) {
@@ -195,17 +198,67 @@ const COOKING_UNIT_REGEX = new RegExp(`\\b${COOKING_UNIT_PATTERN}\\.?(?=\\s|$|[,
 
 const QTY_TOKEN_PATTERN = '(?:\\d+(?:\\s+\\d+\\/\\d+|\\s*[¼½¾⅓⅔⅛]|\\/\\d+|\\.\\d+)?(?:\\s*[-–—]\\s*\\d+(?:\\/\\d+|\\.\\d+)?)?|\\.\\d+|[¼½¾⅓⅔⅛])';
 
-// Matches a trailing quantity + cooking unit (e.g. "Olive oil - 2 tbsp", "Chicken: 1 lb", "Garlic (3 cloves)", "LIGHT SOY SAUCE 3 TSP", "SCALLIONS 2 STALKS")
+const TRAILING_OCR_NOISE = `[.,;:!?)}\\]"'|\\s]*`;
+
+// Matches a trailing quantity + cooking unit even with stray OCR punctuation (e.g. "Olive oil - 2 tbsp", "LIGHT SOY SAUCE 3 TSP !", "Garlic (3 cloves)")
 const TRAILING_QTY_UNIT_REGEX = new RegExp(
-  `^(.+?)\\s*(?:[-–—:,]|\\(\\s*)?\\s*(${QTY_TOKEN_PATTERN})\\s*(${COOKING_UNIT_PATTERN})\\.?\\s*\\)?\\.?$`,
+  `^(.+?)\\s*(?:[-–—:,]|\\(\\s*)?\\s*(${QTY_TOKEN_PATTERN})\\s*(${COOKING_UNIT_PATTERN})\\.?${TRAILING_OCR_NOISE}$`,
   'i'
 );
 
-// Matches a stray leading 1-2 digit list number when NOT followed by a cooking unit (e.g. "4 LIGHT SOY SAUCE 3 TSP", "4. LIGHT SOY SAUCE 3 TSP")
+// Matches a stray leading 1-2 digit list number / misread bullet when NOT followed by a cooking unit (e.g. "4 LIGHT SOY SAUCE 3 TSP", "4. LIGHT SOY SAUCE 3 TSP !")
 const LEADING_LIST_NUM_BEFORE_TRAILING_QTY = new RegExp(
-  `^\\d{1,2}\\s*[.):\\-–—]?\\s+(.+?)\\s*(?:[-–—:,]|\\(\\s*)?\\s*(${QTY_TOKEN_PATTERN})\\s*(${COOKING_UNIT_PATTERN})\\.?\\s*\\)?\\.?$`,
+  `^\\d{1,2}\\s*[^a-zA-Z0-9\\s]*\\s*(.+?)\\s*(?:[-–—:,]|\\(\\s*)?\\s*(${QTY_TOKEN_PATTERN})\\s*(${COOKING_UNIT_PATTERN})\\.?${TRAILING_OCR_NOISE}$`,
   'i'
 );
+
+// Safety-net regex: finds a trailing "<qty> <unit>" inside a parsed description even if OCR appended extra text/noise
+const EMBEDDED_TRAILING_QTY_UNIT_REGEX = new RegExp(
+  `^(.+?)\\s*(?:[-–—:,]|\\(\\s*)?\\s*(${QTY_TOKEN_PATTERN})\\s*(${COOKING_UNIT_PATTERN})\\.?(?:\\s*\\([^)]{0,20}\\))?${TRAILING_OCR_NOISE}$`,
+  'i'
+);
+
+const WHOLE_FOOD_SINGULAR_NOUN =
+  '(?:eggs?|avocados?|onions?|shallots?|lemons?|limes?|oranges?|potatoes?|sweet potato(?:es)?|carrots?|tomatoes?|cucumbers?|zucchinis?|bell peppers?|jalapenos?|apples?|bananas?|pears?|peaches?|mangos?|mangoes?|eggplants?|cabbages?|cauliflowers?|chicken breasts?|chicken thighs?|salmon fillets?|tofu blocks?)';
+
+const FILLER_WHOLE_FOOD_ADJS = new Set([
+  'lonely', 'lone', 'single', 'solo', 'sad', 'solitary', 'spare', 'extra',
+  'one', 'plain', 'regular', 'random', 'whole', 'fresh', 'little', 'wee', 'good', 'nice',
+]);
+
+const SIZE_WHOLE_FOOD_ADJS = new Set(['small', 'medium', 'large', 'jumbo', 'big', 'tiny', 'mini']);
+
+const SINGULAR_WHOLE_FOOD_RE = new RegExp(
+  `^(?:a|an|1)\\s+(?:([a-zA-Z]+)\\s+)?(${WHOLE_FOOD_SINGULAR_NOUN})${TRAILING_OCR_NOISE}$`,
+  'i'
+);
+
+function singularizeWholeFood(noun: string): string {
+  const lower = noun.toLowerCase().trim();
+  if (lower.endsWith('oes')) return lower.slice(0, -2);
+  if (lower.endsWith('s') && !lower.endsWith('ss')) return lower.slice(0, -1);
+  return lower;
+}
+
+function matchSingularWholeFood(raw: string): Ingredient | null {
+  const cleaned = cleanOcrLine(raw.replace(/^[\s•·\-–—*◦▪▸►✓✔□☐]+\s*/, ''));
+  const m = cleaned.match(SINGULAR_WHOLE_FOOD_RE);
+  if (!m) return null;
+  const adj = (m[1] || '').toLowerCase();
+  if (adj && !FILLER_WHOLE_FOOD_ADJS.has(adj) && !SIZE_WHOLE_FOOD_ADJS.has(adj)) {
+    return null;
+  }
+  const baseNoun = singularizeWholeFood(m[2]);
+  const item = adj && SIZE_WHOLE_FOOD_ADJS.has(adj) ? `${adj} ${baseNoun}` : baseNoun;
+  return {
+    id: makeId('ing'),
+    amount: 1,
+    unit: 'each',
+    item,
+    prepNote: '',
+    aisle: classifyAisle(item),
+  };
+}
 
 function parseQtyToken(token: string): number | null {
   const s = token.trim().replace(/\s*[-–—].*$/, '');
@@ -233,7 +286,12 @@ function stripLeadingListNumIfTrailingQty(raw: string): string {
 
 function looksLikeMeasuredIngredient(raw: string): boolean {
   const line = cleanOcrLine(raw);
-  if (!line || isNonIngredientMetaLine(line) || isLikelyOcrGibberish(line)) return false;
+  if (!line || isNonIngredientMetaLine(line)) return false;
+
+  // Catch casual singular whole foods like "a lonely egg", "an egg", "a whole onion"
+  if (matchSingularWholeFood(line)) return true;
+
+  if (isLikelyOcrGibberish(line)) return false;
 
   // Normalize OCR-spaced fractions like "1 / 2 cup" -> "1/2 cup" for matching
   const norm = stripLeadingListNumIfTrailingQty(line.replace(/(\d+)\s*\/\s*(\d+)/g, '$1/$2'));
@@ -255,11 +313,9 @@ function looksLikeMeasuredIngredient(raw: string): boolean {
     return true;
   }
 
-  // Case 3: Trailing quantity + cooking unit (common on Reel overlays: "Olive oil - 2 tbsp", "Chicken: 1 lb", "Garlic (3 cloves)", "LIGHT SOY SAUCE 3 TSP")
-  const endsWithSentencePunct = /[!?]$/.test(norm) || (/\.$/.test(norm) && !COOKING_UNIT_REGEX.test(norm.slice(-10)));
+  // Case 3: Trailing quantity + cooking unit (common on Reel overlays: "Olive oil - 2 tbsp", "Chicken: 1 lb", "Garlic (3 cloves)", "LIGHT SOY SAUCE 3 TSP !")
   if (
-    norm.split(/\s+/).length <= 8 &&
-    !endsWithSentencePunct &&
+    norm.split(/\s+/).length <= 9 &&
     TRAILING_QTY_UNIT_REGEX.test(norm)
   ) {
     return true;
@@ -277,16 +333,18 @@ export function parseSingleIngredientLine(rawLine: string): Ingredient | null {
   );
   if (!cleaned || cleaned.length < 2) return null;
   if (isNonIngredientMetaLine(cleaned)) return null;
+  const singularWhole = matchSingularWholeFood(cleaned);
+  if (singularWhole) return singularWhole;
   if (isLikelyOcrGibberish(cleaned)) return null;
   if (isLikelySpokenDialogueLine(cleaned)) return null;
 
   try {
     // Normalize OCR-spaced fractions and strip stray leading list numbers when a trailing qty+unit exists
-    // (e.g. "4 LIGHT SOY SAUCE 3 TSP" -> "LIGHT SOY SAUCE 3 TSP")
+    // (e.g. "4 LIGHT SOY SAUCE 3 TSP !" -> "LIGHT SOY SAUCE 3 TSP")
     const normFrac = stripLeadingListNumIfTrailingQty(cleaned.replace(/(\d+)\s*\/\s*(\d+)/g, '$1/$2'));
     // Reorder trailing parenthesized quantities (e.g. "Garlic (3 cloves)" -> "3 cloves Garlic")
     const parenQtyMatch = normFrac.match(
-      new RegExp(`^([^(]+?)\\s*\\(\\s*(${QTY_TOKEN_PATTERN}\\s*${COOKING_UNIT_PATTERN}\\.?)\\s*\\)$`, 'i')
+      new RegExp(`^([^(]+?)\\s*\\(\\s*(${QTY_TOKEN_PATTERN}\\s*${COOKING_UNIT_PATTERN}\\.?)\\s*\\)${TRAILING_OCR_NOISE}$`, 'i')
     );
     const forParse = parenQtyMatch ? `${parenQtyMatch[2]} ${parenQtyMatch[1].trim()}` : normFrac;
     const trailingMatch = normFrac.match(TRAILING_QTY_UNIT_REGEX);
@@ -307,9 +365,9 @@ export function parseSingleIngredientLine(rawLine: string): Ingredient | null {
           : null;
       let unit = (first.unitOfMeasureID || first.unitOfMeasure || '').trim();
 
-      // Safety net: if description still ends with "<qty> <unit>" (e.g. "LIGHT SOY SAUCE 3 TSP"),
-      // pull it out as amount/unit instead of leaving it inside the ingredient name.
-      const descTrailing = description.match(TRAILING_QTY_UNIT_REGEX);
+      // Safety net: if description still contains a trailing "<qty> <unit>" (e.g. "LIGHT SOY SAUCE 3 TSP !"),
+      // pull it out as amount/unit instead of leaving it inside the ingredient name with a bogus leading number.
+      const descTrailing = description.match(EMBEDDED_TRAILING_QTY_UNIT_REGEX);
       if (descTrailing && (!unit || amount === null)) {
         const parsedQty = parseQtyToken(descTrailing[2]);
         const cleanItem = cleanOcrLine(descTrailing[1].replace(/[-–—:,(\s]+$/, ''));
@@ -324,6 +382,11 @@ export function parseSingleIngredientLine(rawLine: string): Ingredient | null {
         if (amount === null) {
           amount = parseQtyToken(trailingMatch[2]);
         }
+      }
+
+      // Normalize eggs without an explicit unit to "each"
+      if (!unit && amount !== null && /^(?:small|medium|large|jumbo|big)?\s*eggs?$/i.test(description)) {
+        unit = 'each';
       }
 
       return {
@@ -1133,6 +1196,32 @@ export function extractIngredientsFromTranscript(transcriptText: string): Ingred
         unit: '',
         item: displayItem,
         prepNote: prepAdj,
+        aisle: classifyAisle(displayItem),
+      },
+    });
+  }
+
+  // Pass B2: Singular whole-food mentions in speech (e.g. "a lonely egg", "an egg", "a whole onion")
+  const singularSpokenRe = new RegExp(`\\b(a|an)\\s+(?:([a-zA-Z]+)\\s+)?(${WHOLE_FOOD_SINGULAR_NOUN})\\b`, 'gi');
+  while ((m = singularSpokenRe.exec(norm)) !== null) {
+    if (isCovered(m.index, m.index + m[0].length)) continue;
+    const adj = (m[2] || '').toLowerCase();
+    if (adj && !FILLER_WHOLE_FOOD_ADJS.has(adj) && !SIZE_WHOLE_FOOD_ADJS.has(adj)) continue;
+    const baseNoun = singularizeWholeFood(m[3]);
+    if (usedKeys.has(baseNoun) || usedKeys.has(`${baseNoun}s`)) continue;
+    if (found.some((f) => f.matchedLower.includes(baseNoun))) continue;
+    const displayItem = adj && SIZE_WHOLE_FOOD_ADJS.has(adj) ? `${adj} ${baseNoun}` : baseNoun;
+    usedKeys.add(baseNoun);
+    coveredSpans.push([m.index, m.index + m[0].length]);
+    found.push({
+      pos: m.index,
+      matchedLower: baseNoun,
+      ing: {
+        id: makeId('ing'),
+        amount: 1,
+        unit: 'each',
+        item: displayItem,
+        prepNote: '',
         aisle: classifyAisle(displayItem),
       },
     });

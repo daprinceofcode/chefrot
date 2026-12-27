@@ -297,6 +297,8 @@ async function runFrameOcr(videoPath: string, tempDir: string): Promise<string> 
     if (!hasDigit && alphaWords.length === 1 && alphaWords[0].length <= 3) {
       if (!SHORT_FOOD_WORDS.has(alphaWords[0].toLowerCase())) return null;
     }
+    const singularWholeFoodLineRe = /^(?:a|an)\s+(?:[a-zA-Z]+\s+)?(?:eggs?|avocados?|onions?|shallots?|lemons?|limes?|oranges?|potatoes?|carrots?|tomatoes?|pears?|apples?|bananas?|peaches?|mangos?|mangoes?)[.,;!?]*$/i;
+    if (singularWholeFoodLineRe.test(l)) return l;
     if (!hasDigit && alphaWords.length === 2) {
       const maxLen = Math.max(alphaWords[0].length, alphaWords[1].length);
       const minLen = Math.min(alphaWords[0].length, alphaWords[1].length);
