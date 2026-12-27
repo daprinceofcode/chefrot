@@ -283,6 +283,8 @@ async function runFrameOcr(videoPath: string, tempDir: string): Promise<string> 
       .replace(/[\s(\[{\\|/_~`'^]+$/, '')
       .replace(/\s+/g, ' ')
       .trim();
+    const standaloneQtyUnitRe = /^(?:~?(?:\d+(?:\s*[\/.\-–]\s*\d+)?[¼½¾⅓⅔⅛]*|[¼½¾⅓⅔⅛]+)\s*(?:g|gr|grams?|kg|kilograms?|ml|milliliters?|l|liters?|oz|ounces?|lb|lbs|pounds?|tsp|tbsp|tbs|teaspoons?|tablespoons?|cups?|cloves?|pinch(?:es)?|dash(?:es)?|stalks?|sprigs?|slices?|sticks?|inch(?:es)?)\.?)$/i;
+    if (standaloneQtyUnitRe.test(l)) return l;
     if (l.length < 4) return null;
     if (/^(?:title|subtitle|font|style|filter|audio|sound|original audio|music|track|sticker|caption|watermark)\s*:/i.test(l)) {
       return null;
@@ -331,7 +333,7 @@ async function runFrameOcr(videoPath: string, tempDir: string): Promise<string> 
       // Tesseract often scores short digits/fractions (e.g. "1", "2", "1/2", "½") lower than neighboring words,
       // so qualify the line using high-confidence anchor words (conf >= 65, avg >= 70) while retaining
       // numeric/fraction/unit tokens (conf >= 20) on that same line so ingredient quantities aren't dropped.
-      const qtyOrUnitRe = /^(?:~?(?:\d+(?:\s*[\/.\-–]\s*\d+)?[¼½¾⅓⅔⅛]*|[¼½¾⅓⅔⅛]+)(?:g|gr|grams?|kg|ml|l|oz|ounces?|lb|lbs|pounds?|tsp|tbsp|teaspoons?|tablespoons?|cups?)?\.?|(?:tsp|tbsp|teaspoons?|tablespoons?|cups?|oz|ounces?|lb|lbs|pounds?|g|gr|grams?|kg|ml|l|cloves?|pinch|dash)\.?)$/i;
+      const qtyOrUnitRe = /^(?:~?(?:\d+(?:\s*[\/.\-–]\s*\d+)?[¼½¾⅓⅔⅛]*|[¼½¾⅓⅔⅛]+)(?:g|gr|grams?|kg|kilograms?|ml|milliliters?|l|liters?|oz|ounces?|lb|lbs|pounds?|tsp|tbsp|tbs|teaspoons?|tablespoons?|cups?)?\.?|(?:tsp|tbsp|tbs|teaspoons?|tablespoons?|cups?|oz|ounces?|lb|lbs|pounds?|g|gr|grams?|kg|kilograms?|ml|milliliters?|l|liters?|cloves?|pinch(?:es)?|dash(?:es)?|stalks?|sprigs?|slices?|sticks?|inch(?:es)?|cans?|jars?|bunch(?:es)?)\.?)$/i;
       const grouped = new Map<string, Array<{ text: string; conf: number }>>();
       const rows = stdout.split('\n').slice(1);
       for (const row of rows) {

@@ -14,7 +14,7 @@ const AISLE_KEYWORDS: Array<{ aisle: Aisle; words: string[] }> = [
       'rosemary', 'sage', 'chili flake', 'red pepper flake', 'cayenne', 'nutmeg',
       'cardamom', 'coriander', 'curry powder', 'garam masala', 'bay leaf', 'garlic powder',
       'onion powder', 'italian seasoning', 'five spice', 'sesame seed', 'vanilla extract',
-      'baking powder', 'baking soda',
+      'baking powder', 'baking soda', 'white pepper', 'black pepper', 'msg', 'bouillon', 'gochugaru', 'paprika',
     ],
   },
   {
@@ -60,8 +60,11 @@ const AISLE_KEYWORDS: Array<{ aisle: Aisle; words: string[] }> = [
       'honey', 'maple syrup', 'sugar', 'brown sugar', 'broth', 'stock', 'cornstarch',
       'tomato paste', 'canned tomato', 'coconut milk', 'peanut butter', 'tahini', 'miso',
       'mustard', 'dijon', 'mayo', 'mayonnaise', 'olive', 'olives', 'caper', 'capers',
-      'sriracha', 'hot sauce', 'worcestershire', 'fish sauce', 'rice vinegar', 'mirin',
+      'sriracha', 'hot sauce', 'worcestershire', 'fish sauce', 'oyster sauce', 'hoisin',
+      'gochujang', 'sambal', 'chili oil', 'chili crisp', 'rice vinegar', 'black vinegar',
+      'shaoxing', 'cooking wine', 'mirin', 'dashi', 'corn starch', 'potato starch',
       'wine', 'chocolate', 'cocoa', 'walnut', 'almond', 'pecan', 'pine nut', 'bean',
+      'water',
     ],
   },
 ];
@@ -185,22 +188,62 @@ export function isLikelySpokenDialogueLine(raw: string): boolean {
   return false;
 }
 
-const COOKING_UNIT_REGEX =
-  /\b(?:tsp|tbsp|teaspoons?|tablespoons?|cups?|oz|ounces?|lb|lbs|pounds?|g|grams?|kg|kilograms?|ml|milliliters?|l|liters?|cloves?|pinch(?:es)?|dash(?:es)?|cans?|jars?|bunch(?:es)?|slices?|pieces?|sticks?|sprigs?|stalks?|heads?|bags?|packs?|packages?)\.?(?=\s|$|[,;.)])/i;
+const COOKING_UNIT_PATTERN =
+  '(?:tsp|tbsp|tbs|teaspoons?|tablespoons?|cups?|oz|ounces?|lb|lbs|pounds?|g|gr|grams?|kg|kilograms?|ml|milliliters?|l|liters?|cloves?|pinch(?:es)?|dash(?:es)?|cans?|jars?|bunch(?:es)?|slices?|sticks?|sprigs?|stalks?|heads?|pieces?|pcs?|bags?|packs?|packages?|inch(?:es)?|drops?|handfuls?)';
+
+const COOKING_UNIT_REGEX = new RegExp(`\\b${COOKING_UNIT_PATTERN}\\.?(?=\\s|$|[,;.)])`, 'i');
+
+const QTY_TOKEN_PATTERN = '(?:\\d+(?:\\s+\\d+\\/\\d+|\\s*[¼½¾⅓⅔⅛]|\\/\\d+|\\.\\d+)?(?:\\s*[-–—]\\s*\\d+(?:\\/\\d+|\\.\\d+)?)?|\\.\\d+|[¼½¾⅓⅔⅛])';
+
+// Matches a trailing quantity + cooking unit (e.g. "Olive oil - 2 tbsp", "Chicken: 1 lb", "Garlic (3 cloves)", "LIGHT SOY SAUCE 3 TSP", "SCALLIONS 2 STALKS")
+const TRAILING_QTY_UNIT_REGEX = new RegExp(
+  `^(.+?)\\s*(?:[-–—:,]|\\(\\s*)?\\s*(${QTY_TOKEN_PATTERN})\\s*(${COOKING_UNIT_PATTERN})\\.?\\s*\\)?\\.?$`,
+  'i'
+);
+
+// Matches a stray leading 1-2 digit list number when NOT followed by a cooking unit (e.g. "4 LIGHT SOY SAUCE 3 TSP", "4. LIGHT SOY SAUCE 3 TSP")
+const LEADING_LIST_NUM_BEFORE_TRAILING_QTY = new RegExp(
+  `^\\d{1,2}\\s*[.):\\-–—]?\\s+(.+?)\\s*(?:[-–—:,]|\\(\\s*)?\\s*(${QTY_TOKEN_PATTERN})\\s*(${COOKING_UNIT_PATTERN})\\.?\\s*\\)?\\.?$`,
+  'i'
+);
+
+function parseQtyToken(token: string): number | null {
+  const s = token.trim().replace(/\s*[-–—].*$/, '');
+  const mixed = s.match(/^(\d+)\s+(\d+)\/(\d+)$/);
+  if (mixed) return Number(mixed[1]) + Number(mixed[2]) / Number(mixed[3]);
+  const mixedUni = s.match(/^(\d+)\s*([¼½¾⅓⅔⅛])$/);
+  if (mixedUni) return Number(mixedUni[1]) + (UNICODE_FRACTIONS[mixedUni[2]] || 0);
+  if (UNICODE_FRACTIONS[s]) return UNICODE_FRACTIONS[s];
+  const frac = s.match(/^(\d+)\/(\d+)$/);
+  if (frac && Number(frac[2]) > 0) return Number(frac[1]) / Number(frac[2]);
+  const num = Number(s);
+  return Number.isFinite(num) ? num : null;
+}
+
+function stripLeadingListNumIfTrailingQty(raw: string): string {
+  const m = raw.match(LEADING_LIST_NUM_BEFORE_TRAILING_QTY);
+  if (!m) return raw;
+  const candidateItem = m[1].trim();
+  // Do NOT strip if the first word of candidateItem is itself a cooking unit (e.g. "2 tbsp oil, 1 tsp salt")
+  if (new RegExp(`^${COOKING_UNIT_PATTERN}\\.?\\b`, 'i').test(candidateItem)) return raw;
+  // Require the item name to have at least one real alphabetic word of 2+ letters
+  if (!/[a-zA-Z]{2,}/.test(candidateItem)) return raw;
+  return `${candidateItem} ${m[2]} ${m[3]}`;
+}
 
 function looksLikeMeasuredIngredient(raw: string): boolean {
   const line = cleanOcrLine(raw);
   if (!line || isNonIngredientMetaLine(line) || isLikelyOcrGibberish(line)) return false;
 
   // Normalize OCR-spaced fractions like "1 / 2 cup" -> "1/2 cup" for matching
-  const norm = line.replace(/(\d+)\s*\/\s*(\d+)/g, '$1/$2');
+  const norm = stripLeadingListNumIfTrailingQty(line.replace(/(\d+)\s*\/\s*(\d+)/g, '$1/$2'));
 
   // Avoid numbered instructions like "1. Heat the oil in a large pan for 3 minutes"
   if (/^\d+[.)]\s+[A-Z][a-z]+\s+\S+\s+\S+\s+\S+/.test(norm) && norm.length > 38) return false;
 
   // Case 1: Leading quantity with optional space before a cooking unit (e.g. "300g chicken", "2tbsp olive oil", "1/2cup milk", "2 tbsp oil")
   const hasLeadingQtyCompactOrSpaced =
-    /^(?:\d+(?:\s+\d+\/\d+|\s*[¼½¾⅓⅔⅛]|\/\d+|\.\d+|\s*[-–]\s*\d+)?|[¼½¾⅓⅔⅛])\s*[a-zA-Z]/.test(norm);
+    /^(?:\d+(?:\s+\d+\/\d+|\s*[¼½¾⅓⅔⅛]|\/\d+|\.\d+|\s*[-–]\s*\d+)?|\.\d+|[¼½¾⅓⅔⅛])\s*[a-zA-Z]/.test(norm);
   if (hasLeadingQtyCompactOrSpaced && COOKING_UNIT_REGEX.test(norm)) {
     return true;
   }
@@ -212,13 +255,12 @@ function looksLikeMeasuredIngredient(raw: string): boolean {
     return true;
   }
 
-  // Case 3: Trailing quantity + cooking unit (common on Reel overlays: "Olive oil - 2 tbsp", "Chicken: 1 lb", "Garlic (3 cloves)")
+  // Case 3: Trailing quantity + cooking unit (common on Reel overlays: "Olive oil - 2 tbsp", "Chicken: 1 lb", "Garlic (3 cloves)", "LIGHT SOY SAUCE 3 TSP")
+  const endsWithSentencePunct = /[!?]$/.test(norm) || (/\.$/.test(norm) && !COOKING_UNIT_REGEX.test(norm.slice(-10)));
   if (
-    norm.split(/\s+/).length <= 7 &&
-    !/[.!?]$/.test(norm) &&
-    /(?:^|[\s:–\-,(])(?:\d+(?:\s+\d+\/\d+|\s*[¼½¾⅓⅔⅛]|\/\d+|\.\d+)?|[¼½¾⅓⅔⅛])\s*(?:tsp|tbsp|teaspoons?|tablespoons?|cups?|oz|ounces?|lb|lbs|pounds?|g|grams?|kg|ml|l|liters?|cloves?|pinch(?:es)?|dash(?:es)?|cans?|jars?|bunch(?:es)?|slices?|sticks?|sprigs?|stalks?)\.?(?:$|[)\s,])/i.test(
-      norm
-    )
+    norm.split(/\s+/).length <= 8 &&
+    !endsWithSentencePunct &&
+    TRAILING_QTY_UNIT_REGEX.test(norm)
   ) {
     return true;
   }
@@ -239,12 +281,15 @@ export function parseSingleIngredientLine(rawLine: string): Ingredient | null {
   if (isLikelySpokenDialogueLine(cleaned)) return null;
 
   try {
+    // Normalize OCR-spaced fractions and strip stray leading list numbers when a trailing qty+unit exists
+    // (e.g. "4 LIGHT SOY SAUCE 3 TSP" -> "LIGHT SOY SAUCE 3 TSP")
+    const normFrac = stripLeadingListNumIfTrailingQty(cleaned.replace(/(\d+)\s*\/\s*(\d+)/g, '$1/$2'));
     // Reorder trailing parenthesized quantities (e.g. "Garlic (3 cloves)" -> "3 cloves Garlic")
-    const normFrac = cleaned.replace(/(\d+)\s*\/\s*(\d+)/g, '$1/$2');
     const parenQtyMatch = normFrac.match(
-      /^([^(]+?)\s*\(\s*((?:\d+(?:\s+\d+\/\d+|\s*[¼½¾⅓⅔⅛]|\/\d+|\.\d+)?|[¼½¾⅓⅔⅛])\s*(?:tsp|tbsp|teaspoons?|tablespoons?|cups?|oz|ounces?|lb|lbs|pounds?|g|grams?|kg|ml|l|liters?|cloves?|pinch(?:es)?|dash(?:es)?|cans?|jars?|bunch(?:es)?|slices?|sticks?|sprigs?|stalks?)\.?)\s*\)$/i
+      new RegExp(`^([^(]+?)\\s*\\(\\s*(${QTY_TOKEN_PATTERN}\\s*${COOKING_UNIT_PATTERN}\\.?)\\s*\\)$`, 'i')
     );
     const forParse = parenQtyMatch ? `${parenQtyMatch[2]} ${parenQtyMatch[1].trim()}` : normFrac;
+    const trailingMatch = normFrac.match(TRAILING_QTY_UNIT_REGEX);
     const results = parseIngredient(forParse);
     if (results.length > 0) {
       const first = results[0];
@@ -256,11 +301,31 @@ export function parseSingleIngredientLine(rawLine: string): Ingredient | null {
         description = description.slice(0, commaIdx).trim();
       }
       if (!description || isLikelyOcrGibberish(description)) return null;
-      const amount =
+      let amount =
         typeof first.quantity === 'number' && Number.isFinite(first.quantity)
           ? first.quantity
           : null;
-      const unit = (first.unitOfMeasureID || first.unitOfMeasure || '').trim();
+      let unit = (first.unitOfMeasureID || first.unitOfMeasure || '').trim();
+
+      // Safety net: if description still ends with "<qty> <unit>" (e.g. "LIGHT SOY SAUCE 3 TSP"),
+      // pull it out as amount/unit instead of leaving it inside the ingredient name.
+      const descTrailing = description.match(TRAILING_QTY_UNIT_REGEX);
+      if (descTrailing && (!unit || amount === null)) {
+        const parsedQty = parseQtyToken(descTrailing[2]);
+        const cleanItem = cleanOcrLine(descTrailing[1].replace(/[-–—:,(\s]+$/, ''));
+        if (parsedQty !== null && cleanItem.length >= 2 && !new RegExp(`^${COOKING_UNIT_PATTERN}\\.?\\b`, 'i').test(cleanItem)) {
+          amount = parsedQty;
+          unit = descTrailing[3];
+          description = cleanItem;
+        }
+      } else if (!unit && trailingMatch && !/^(?:\d+|[¼½¾⅓⅔⅛])/.test(forParse)) {
+        // Fill missing unit when parse-ingredient dropped a trailing unit like "STALKS" in "SCALLIONS 2 STALKS"
+        unit = trailingMatch[3];
+        if (amount === null) {
+          amount = parseQtyToken(trailingMatch[2]);
+        }
+      }
+
       return {
         id: makeId('ing'),
         amount,
@@ -285,18 +350,20 @@ export function parseSingleIngredientLine(rawLine: string): Ingredient | null {
 }
 
 function normalizeUnitDisplay(unit: string): string {
-  const u = unit.toLowerCase().trim();
+  const u = unit.toLowerCase().trim().replace(/\.$/, '');
   const map: Record<string, string> = {
     teaspoon: 'tsp',
     teaspoons: 'tsp',
     tablespoon: 'tbsp',
     tablespoons: 'tbsp',
+    tbs: 'tbsp',
     ounce: 'oz',
     ounces: 'oz',
     pound: 'lb',
     pounds: 'lb',
     gram: 'g',
     grams: 'g',
+    gr: 'g',
     kilogram: 'kg',
     kilograms: 'kg',
     milliliter: 'ml',
@@ -307,6 +374,10 @@ function normalizeUnitDisplay(unit: string): string {
     cups: 'cups',
     clove: 'clove',
     cloves: 'cloves',
+    stalk: 'stalk',
+    stalks: 'stalks',
+    inch: 'inch',
+    inches: 'inches',
   };
   return map[u] || u;
 }
@@ -474,7 +545,11 @@ function isNonIngredientMetaLine(raw: string): boolean {
   ) {
     return true;
   }
-  if (/^(?:total\s+fat|saturated\s+fat|trans\s+fat|cholesterol|sodium|total\s+carbohydrates?|carbohydrates?|carbs?|dietary\s+fiber|fiber|fibre|sugars?|protein|potassium|calcium|iron|vitamin\s+[a-z0-9]+)\b\s*:?\s*\d/i.test(line)) {
+  const hasNonWeightCookingUnit = /\b(?:tsp|tbsp|tbs|teaspoons?|tablespoons?|cups?|oz|ounces?|lb|lbs|pounds?|cloves?|pinch(?:es)?|dash(?:es)?|cans?|jars?|bunch(?:es)?|slices?|sticks?|sprigs?|stalks?)\.?(?=\s|$|[,;.)])/i.test(line);
+  if (
+    !hasNonWeightCookingUnit &&
+    /^(?:total\s+fat|saturated\s+fat|trans\s+fat|cholesterol|sodium|total\s+carbohydrates?|carbohydrates?|carbs?|dietary\s+fiber|fiber|fibre|sugars?|protein|potassium|calcium|iron|vitamin\s+[a-z0-9]+)\b\s*:?\s*\d/i.test(line)
+  ) {
     return true;
   }
 
@@ -1199,6 +1274,23 @@ export function mergeRecipeSources(input: {
         ocrMode = 'steps';
         continue;
       }
+      // Handle two-line overlays where a standalone quantity+unit ("2 TBSP", "500G", "1/2 CUP") sits right below the ingredient name
+      const standaloneQtyMatch = line
+        .replace(/(\d+)\s*\/\s*(\d+)/g, '$1/$2')
+        .match(new RegExp(`^(${QTY_TOKEN_PATTERN})\\s*(${COOKING_UNIT_PATTERN})\\.?$`, 'i'));
+      if (standaloneQtyMatch && !usedCaptionIngredients && ocrIngredients.length > 0) {
+        const prev = ocrIngredients[ocrIngredients.length - 1];
+        if (prev.amount === null) {
+          const parsedQty = parseQtyToken(standaloneQtyMatch[1]);
+          if (parsedQty !== null) {
+            prev.amount = parsedQty;
+            prev.unit = normalizeUnitDisplay(standaloneQtyMatch[2]);
+            seenOcrIngs.add(`${prev.amount}|${prev.unit.toLowerCase()}|${prev.item.toLowerCase()}`);
+          }
+        }
+        continue;
+      }
+
       if (isLikelyOcrGibberish(line) || isNonIngredientMetaLine(line)) continue;
 
       if (/^ingredients?\s*:/i.test(line)) {
@@ -1327,12 +1419,20 @@ export function mergeRecipeSources(input: {
     finalIngredients = captionIngs;
     ingredientSource = 'caption';
   } else {
+    // Drop unmeasured OCR items when another OCR item has the same ingredient name WITH a quantity
+    const measuredOcrNames = new Set(
+      ocrIngredients.filter((oi) => oi.amount !== null).map((oi) => oi.item.toLowerCase().trim())
+    );
+    const dedupedOcr = ocrIngredients.filter(
+      (oi) => oi.amount !== null || !measuredOcrNames.has(oi.item.toLowerCase().trim())
+    );
+
     const transcriptIngredients = transcriptText ? extractIngredientsFromTranscript(transcriptText) : [];
     // If OCR found unmeasured ingredient names (e.g. "olive oil"), upgrade their amount/unit
     // when the spoken transcript mentions the same ingredient WITH a quantity.
     const enrichedOcr =
       transcriptIngredients.length > 0
-        ? ocrIngredients.map((oi) => {
+        ? dedupedOcr.map((oi) => {
             if (oi.amount !== null) return oi;
             const ol = oi.item.toLowerCase();
             const match = transcriptIngredients.find((ti) => {
@@ -1342,7 +1442,7 @@ export function mergeRecipeSources(input: {
             });
             return match ? { ...oi, amount: match.amount, unit: match.unit || oi.unit } : oi;
           })
-        : ocrIngredients;
+        : dedupedOcr;
 
     if (enrichedOcr.length >= 3) {
       finalIngredients = enrichedOcr;
