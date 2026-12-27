@@ -365,22 +365,74 @@ app.post('/api/fetch-recipe-meta', async (req: Request, res: Response) => {
       );
     };
 
-    let response = await fetchWithTimeout(safeUrl.toString(), desktopHeaders, 8500);
+    // Clean minimal headers avoid Cloudflare Bot Fight Mode blocking fake browser headers without Chrome TLS
+    const minimalHeaders: Record<string, string> = {
+      Accept: '*/*',
+      'Accept-Language': 'en-US,en;q=0.9',
+    };
 
-    // Attempt 2: Retry with Safari mobile headers + Google referer if blocked
-    if (!response.ok && [401, 402, 403, 406, 429, 503].includes(response.status)) {
-      response = await fetchWithTimeout(safeUrl.toString(), safariHeaders, 8500);
+    let response: globalThis.Response;
+    if (!isInstagram) {
+      response = await fetchWithTimeout(safeUrl.toString(), minimalHeaders, 8500);
+      if (!response.ok && [401, 402, 403, 406, 429, 503].includes(response.status)) {
+        response = await fetchWithTimeout(safeUrl.toString(), desktopHeaders, 8500);
+      }
+      if (!response.ok && [401, 402, 403, 406, 429, 503].includes(response.status)) {
+        response = await fetchWithTimeout(safeUrl.toString(), safariHeaders, 8500);
+      }
+    } else {
+      response = await fetchWithTimeout(safeUrl.toString(), desktopHeaders, 8500);
+      if (!response.ok && [401, 402, 403, 406, 429, 503].includes(response.status)) {
+        response = await fetchWithTimeout(safeUrl.toString(), safariHeaders, 8500);
+      }
     }
 
     let finalUrl = response.url || safeUrl.toString();
     const html = response.ok ? (await response.text()).slice(0, 1_500_000) : '';
 
-    // 1. Try schema.org JSON-LD + HTML microdata (WPRM / Tasty) — 0 tokens
+    // 1. Try schema.org JSON-LD + HTML microdata (WPRM / Tasty)
     if (html && !(isInstagram && isInstagramLoginUrl(finalUrl))) {
       const parsedBlog = parseRecipeFromHtml(html, safeUrl);
       if (parsedBlog) {
         res.json(parsedBlog);
         return;
+      }
+    }
+
+    // 1b. WordPress REST API fallback for food blogs blocked by HTML bot checks (e.g. Cloudflare 403/503)
+    if (!isInstagram) {
+      const pathSegments = safeUrl.pathname.split('/').filter(Boolean);
+      const slug = pathSegments[pathSegments.length - 1] || '';
+      if (slug && /^[a-z0-9][a-z0-9-]{1,120}$/i.test(slug)) {
+        try {
+          const wpUrl = `${safeUrl.origin}/wp-json/wp/v2/posts?slug=${encodeURIComponent(slug)}`;
+          const wpRes = await fetchWithTimeout(wpUrl, minimalHeaders, 7000);
+          if (wpRes.ok) {
+            const wpPosts = (await wpRes.json()) as Array<{
+              yoast_head?: string;
+              content?: { rendered?: string };
+              title?: { rendered?: string };
+            }>;
+            const post = Array.isArray(wpPosts) ? wpPosts[0] : undefined;
+            if (post) {
+              const combinedWpHtml = [
+                '<!doctype html><html><head>',
+                post.yoast_head || '',
+                `<title>${post.title?.rendered || ''}</title>`,
+                '</head><body>',
+                post.content?.rendered || '',
+                '</body></html>',
+              ].join('\n');
+              const parsedWp = parseRecipeFromHtml(combinedWpHtml, safeUrl);
+              if (parsedWp) {
+                res.json(parsedWp);
+                return;
+              }
+            }
+          }
+        } catch {
+          // Non-WordPress or WP REST API disabled — continue to normal fallback message
+        }
       }
     }
 
@@ -390,7 +442,7 @@ app.post('/api/fetch-recipe-meta', async (req: Request, res: Response) => {
         foundRecipe: false,
         isLoginWalled: isInstagram,
         message: isInstagram
-          ? 'Instagram restricted direct access to this Reel. Paste the caption text or use Scan Video Text to read on-screen steps.'
+          ? 'Instagram restricted direct access to this Reel. Paste the caption text or use Scan Video to process the Reel.'
           : `This site blocks automated server readers (HTTP ${response.status}). Open the page in Safari, tap "Print Recipe" or copy the recipe text, and paste it below to parse instantly.`,
       });
       return;
@@ -427,7 +479,7 @@ app.post('/api/fetch-recipe-meta', async (req: Request, res: Response) => {
       }
     }
 
-    // 2. Instagram fallback: try the public /embed/captioned/ page (0 tokens)
+    // 2. Instagram fallback: try the public /embed/captioned/ page
     if (isInstagram && !extractedCaption) {
       const shortcodeMatch = safeUrl.pathname.match(/\/(?:reel|reels|p)\/([A-Za-z0-9_-]+)/);
       if (shortcodeMatch) {
@@ -485,7 +537,7 @@ app.post('/api/fetch-recipe-meta', async (req: Request, res: Response) => {
       creatorHandle: !isLikelyWall && igHandleMatch ? `@${igHandleMatch[1].replace(/^@/, '')}` : '',
       captionText: isLikelyWall ? '' : extractedCaption.slice(0, 6000),
       message: isLikelyWall
-        ? 'Instagram requires a sign-in to view this Reel from our server. Copy the Reel caption and paste it below, or tap Scan Video Text to read on-screen text from a saved video.'
+        ? 'Instagram requires a sign-in to view this Reel from our server. Copy the Reel caption and paste it below, or tap Scan Video to convert the Reel.'
         : extractedCaption
         ? 'Pulled public text from the link! Review and parse below.'
         : 'No structured recipe found on this link. Paste the caption text below to parse it.',
@@ -496,7 +548,7 @@ app.post('/api/fetch-recipe-meta', async (req: Request, res: Response) => {
       source: 'web',
       foundRecipe: false,
       isLoginWalled: true,
-      message: `${msg} You can still paste the caption text or use Scan Video Text.`,
+      message: `${msg} You can still paste the caption text or use Scan Video.`,
     });
   }
 });

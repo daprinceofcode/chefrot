@@ -10,18 +10,14 @@ import {
   Server,
   Sparkles,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
-import { createWorker } from 'tesseract.js';
 import type { Aisle, Collection, Ingredient, RecipeDraft, RecipeStep } from '../types';
 import { AISLES } from '../types';
 import {
   classifyAisle,
-  cleanOcrLine,
   detectStepDurationSeconds,
   extractIngredientsFromTranscript,
-  isLikelyOcrGibberish,
   makeId,
   mergeRecipeSources,
   parseCaptionToRecipe,
@@ -64,10 +60,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [captionInput, setCaptionInput] = useState('');
   const [notice, setNotice] = useState<{ kind: 'info' | 'warn'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [ocrProgress, setOcrProgress] = useState<{ pct: number; label: string } | null>(null);
   const [ocrRawText, setOcrRawText] = useState('');
-  const [sampleIntervalSec, setSampleIntervalSec] = useState(2);
-  const [selectedVideo, setSelectedVideo] = useState<File | null>(null);
   const [serverTools, setServerTools] = useState<{
     available: boolean;
     canFetchUrls: boolean;
@@ -78,7 +71,6 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [aiBusy, setAiBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [newTag, setNewTag] = useState('');
-  const cancelOcrRef = useRef(false);
   const autoParsedKeyRef = useRef('');
   const isOpenRef = useRef(open);
   isOpenRef.current = open;
@@ -107,11 +99,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       autoParsedKeyRef.current = '';
       return;
     }
-    cancelOcrRef.current = false;
     setNotice(null);
-    setOcrProgress(null);
     setOcrRawText('');
-    setSelectedVideo(null);
 
     if (editingDraft) {
       setDraft(editingDraft);
@@ -158,12 +147,6 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editingDraft, initialRecipeDraft, pastePrompt, initialUrl, initialCaption, autoParse]);
-
-  useEffect(() => {
-    return () => {
-      cancelOcrRef.current = true;
-    };
-  }, []);
 
   // Quietly detect if the self-hosted server has yt-dlp / ffmpeg / Whisper installed
   useEffect(() => {
@@ -288,7 +271,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         if (!fetchedCaption) {
           const baseMsg =
             data.message ||
-            'Instagram kept this Reel behind a login wall. Paste the caption text below, or switch to Scan Video Text.';
+            'Instagram kept this Reel behind a login wall. Paste the caption text below, or switch to Scan Video.';
           const is403 = /403|401|402|blocked/i.test(baseMsg);
           setNotice({
             kind: 'warn',
@@ -321,8 +304,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         setNotice({
           kind: 'warn',
           text: isWall
-            ? 'Parsed ingredients, but no cooking instructions were found. You can add steps manually or use Scan Video Text on a screen recording.'
-            : 'No cooking steps were detected in that caption. Add steps below or switch to Scan Video Text to read on-screen text.',
+            ? 'Parsed ingredients, but no cooking instructions were found. You can add steps manually or use Scan Video.'
+            : 'No cooking steps were detected in that caption. Add steps below or switch to Scan Video.',
         });
       } else {
         setNotice(null);
@@ -348,15 +331,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     }
   };
 
-  // Self-hosted server pipeline: yt-dlp + ffmpeg + local Whisper + optional tesseract-ocr
-  const handleServerVideoProcess = async (kind: 'url' | 'upload') => {
+  // Server-side Reel URL converter: downloads video, transcribes speech, and scans frames
+  const handleServerVideoProcess = async () => {
     setNotice(null);
-    if (kind === 'url' && !urlInput.trim()) {
+    if (!urlInput.trim()) {
       setNotice({ kind: 'warn', text: 'Paste an Instagram Reel or video URL first.' });
-      return;
-    }
-    if (kind === 'upload' && !selectedVideo) {
-      setNotice({ kind: 'warn', text: 'Choose a video file from your device first.' });
       return;
     }
 
@@ -364,28 +343,15 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     setBusy(true);
     setNotice({
       kind: 'info',
-      text:
-        kind === 'url'
-          ? 'Downloading video & transcribing on your server (usually 15–60s)…'
-          : 'Transcribing audio & scanning video frames on your server (usually 15–45s)…',
+      text: 'Downloading video & transcribing speech and text (usually 15–60s)…',
     });
 
     try {
-      let res: Response;
-      if (kind === 'url') {
-        res = await fetch('/api/local-video/process', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: urlInput.trim() }),
-        });
-      } else {
-        const form = new FormData();
-        form.append('video', selectedVideo!);
-        res = await fetch('/api/local-video/process', {
-          method: 'POST',
-          body: form,
-        });
-      }
+      const res = await fetch('/api/local-video/process', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: urlInput.trim() }),
+      });
 
       const data = await res.json();
       if (!isOpenRef.current) return;
@@ -438,13 +404,13 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             ? 'Pulled ingredients & steps from video speech!'
             : ingredientSource === 'mixed'
               ? 'Combined on-screen & spoken ingredients!'
-              : 'Processed video on your server!'
+              : 'Processed video successfully!'
       );
     } catch {
       if (isOpenRef.current) {
         setNotice({
           kind: 'warn',
-          text: 'Could not reach the local video processor. Try browser scanning instead.',
+          text: 'Could not reach the Reel converter right now. Try pasting the caption instead.',
         });
       }
     } finally {
@@ -453,140 +419,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     }
   };
 
-  // Local In-Browser Video Frame OCR via tesseract.js + <canvas>
-  const handleRunVideoOCR = async () => {
-    if (!selectedVideo) {
-      setNotice({ kind: 'warn', text: 'Pick an MP4 or MOV Reel video from your device first.' });
-      return;
-    }
 
-    cancelOcrRef.current = false;
-    setNotice(null);
-    setBusy(true);
-    setOcrProgress({ pct: 4, label: 'Opening video locally on your device…' });
-
-    const objectUrl = URL.createObjectURL(selectedVideo);
-    const video = document.createElement('video');
-    video.src = objectUrl;
-    video.muted = true;
-    video.playsInline = true;
-    video.preload = 'auto';
-
-    let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
-
-    try {
-      await new Promise<void>((resolve, reject) => {
-        video.onloadedmetadata = () => resolve();
-        video.onerror = () =>
-          reject(new Error('Could not decode this video format in the browser.'));
-      });
-
-      const duration = Math.min(video.duration || 0, 120);
-      if (duration <= 0) {
-        throw new Error('This video appears to be empty or unreadable.');
-      }
-
-      const times: number[] = [];
-      for (let t = 0.5; t < duration; t += sampleIntervalSec) {
-        times.push(t);
-      }
-      if (times.length === 0) times.push(0);
-      const maxFrames = 32;
-      const frameTimes = times.slice(0, maxFrames);
-
-      setOcrProgress({ pct: 10, label: 'Loading local OCR engine (first run downloads once)…' });
-      worker = await createWorker('eng');
-
-      const canvas = document.createElement('canvas');
-      const scale = Math.min(1, 900 / Math.max(1, video.videoWidth));
-      canvas.width = Math.max(320, Math.round(video.videoWidth * scale));
-      canvas.height = Math.max(320, Math.round(video.videoHeight * scale));
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('Canvas is unavailable in this browser.');
-
-      const seenLines = new Set<string>();
-      const collectedLines: string[] = [];
-
-      for (let i = 0; i < frameTimes.length; i++) {
-        if (cancelOcrRef.current) break;
-        const pct = Math.round(15 + ((i + 1) / frameTimes.length) * 80);
-        setOcrProgress({
-          pct,
-          label: `Scanning frame ${i + 1} of ${frameTimes.length} locally…`,
-        });
-
-        await new Promise<void>((resolve) => {
-          const onSeeked = () => {
-            video.removeEventListener('seeked', onSeeked);
-            resolve();
-          };
-          video.addEventListener('seeked', onSeeked);
-          video.currentTime = frameTimes[i];
-        });
-
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const result = await worker.recognize(canvas);
-        const ocrData = result.data as {
-          text: string;
-          lines?: Array<{ text: string; confidence: number }>;
-        };
-        const rawLines =
-          Array.isArray(ocrData.lines) && ocrData.lines.length > 0
-            ? ocrData.lines.filter((ln) => ln.confidence >= 68).map((ln) => ln.text)
-            : ocrData.text.split('\n');
-        const lines = rawLines
-          .map((l) => cleanOcrLine(l.replace(/[^\w\s.,:;!?'"/()°%½¼¾⅓⅔–-]/g, '')))
-          .filter((l) => l.length >= 4 && !isLikelyOcrGibberish(l));
-
-        for (const line of lines) {
-          const key = line.toLowerCase().replace(/\s+/g, ' ');
-          if (!seenLines.has(key)) {
-            seenLines.add(key);
-            collectedLines.push(line);
-          }
-        }
-      }
-
-      if (cancelOcrRef.current) {
-        setOcrProgress(null);
-        return;
-      }
-
-      const ocrJoined = collectedLines.join('\n');
-      const combined = [captionInput.trim(), ocrJoined].filter(Boolean).join('\n');
-      setOcrRawText(ocrJoined);
-
-      if (!combined.trim()) {
-        setNotice({
-          kind: 'warn',
-          text: 'No clear on-screen text was detected in this video. Try lowering the frame interval or pasting the caption.',
-        });
-        return;
-      }
-
-      const { draft: parsed, usedCaptionIngredients } = mergeRecipeSources({
-        captionText: captionInput.trim(),
-        ocrText: ocrJoined,
-        sourceUrl: urlInput.trim(),
-        extractionSource: 'ocr',
-      });
-      setDraft(parsed);
-      setStage('preview');
-      onToast(
-        usedCaptionIngredients
-          ? 'Used caption ingredients + scanned steps!'
-          : `Scanned ${frameTimes.length} frames locally!`
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Local OCR failed on this video.';
-      setNotice({ kind: 'warn', text: msg });
-    } finally {
-      await worker?.terminate().catch(() => undefined);
-      URL.revokeObjectURL(objectUrl);
-      setBusy(false);
-      setOcrProgress(null);
-    }
-  };
 
   // Opt-In Text-Only AI Polish & Nutrition Estimate (~500–1,000 text tokens)
   const handlePolishWithAI = async () => {
@@ -711,12 +544,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 flex items-end md:items-center justify-center bg-ink/45 backdrop-blur-[2px] p-0 md:p-4"
-      onClick={() => {
-        if (busy) {
-          cancelOcrRef.current = true;
-        }
-        onClose();
-      }}
+      onClick={onClose}
     >
       <div
         className="w-full max-w-2xl rounded-t-3xl md:rounded-3xl bg-cream border-2 border-ink shadow-2xl max-h-[92vh] flex flex-col overflow-hidden"
@@ -739,10 +567,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             </p>
           </div>
           <button
-            onClick={() => {
-              cancelOcrRef.current = true;
-              onClose();
-            }}
+            onClick={onClose}
             aria-label="Close import dialog"
             className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-walnut hover:bg-linen"
           >
@@ -791,7 +616,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   }`}
                 >
                   <Film className="w-4 h-4" />
-                  Scan Video Text
+                  Scan Video
                 </button>
               </div>
 
@@ -871,121 +696,40 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {/* Self-hosted server pipeline (auto-shown when deployed with Dockerfile tools) */}
-                  {serverTools?.canFetchUrls && (
-                    <div className="sketch-card-warm rounded-2xl p-4 space-y-2.5">
-                      <div className="flex items-center gap-1.5 text-xs font-semibold text-sage uppercase tracking-wide">
-                        <Server className="w-3.5 h-3.5" />
-                        Self-hosted Reel converter
-                      </div>
-                      <p className="text-xs text-walnut leading-relaxed">
-                        Paste any public Reel URL. Your server downloads it with <strong className="text-ink">yt-dlp</strong>, transcribes speech with <strong className="text-ink">Whisper</strong>, and scans frames with <strong className="text-ink">OCR</strong>.
-                      </p>
-                      <div className="flex flex-col sm:flex-row gap-2">
-                        <input
-                          type="url"
-                          value={urlInput}
-                          onChange={(e) => setUrlInput(e.target.value)}
-                          placeholder="https://www.instagram.com/reel/..."
-                          className="flex-1 rounded-xl bg-white border-[1.5px] border-ink/20 px-3.5 py-2.5 text-sm text-ink placeholder:text-walnut/55 min-h-[44px]"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void handleServerVideoProcess('url')}
-                          disabled={busy || !urlInput.trim()}
-                          className="sketch-btn-primary px-4 py-2.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 min-h-[44px] whitespace-nowrap disabled:opacity-50"
-                        >
-                          {serverBusy ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Server className="w-3.5 h-3.5" />
-                          )}
-                          {serverBusy ? 'Processing…' : 'Process Reel'}
-                        </button>
-                      </div>
+                  <div className="sketch-card-warm rounded-2xl p-4 space-y-3">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-sage uppercase tracking-wide">
+                      <Server className="w-3.5 h-3.5" />
+                      Reel converter
                     </div>
-                  )}
-
-                  <p className="text-sm text-walnut leading-relaxed">
-                    Reads on-screen ingredient lists and cooking steps directly inside your browser using local OCR. <strong className="text-ink">Your video never leaves your phone.</strong>
-                  </p>
-
-                  <label className="block rounded-2xl border-2 border-dashed border-ink/25 bg-white/70 hover:bg-white transition-colors p-6 text-center cursor-pointer">
-                    <input
-                      type="file"
-                      accept="video/mp4,video/quicktime,video/webm,video/*"
-                      className="sr-only"
-                      onChange={(e) => setSelectedVideo(e.target.files?.[0] || null)}
-                    />
-                    <Upload className="w-7 h-7 mx-auto mb-2 text-terracotta" />
-                    <p className="text-sm font-semibold text-ink">
-                      {selectedVideo ? selectedVideo.name : 'Choose saved Reel or screen recording'}
+                    <p className="text-sm text-walnut leading-relaxed">
+                      Paste any public Reel URL. We&apos;ll then transcribe the speech and/or text.
                     </p>
-                    <p className="text-xs text-walnut mt-1">
-                      {selectedVideo
-                        ? `${(selectedVideo.size / (1024 * 1024)).toFixed(1)} MB · ready to scan locally`
-                        : 'MP4, MOV, or WebM from your iPhone Photos'}
-                    </p>
-                  </label>
-
-                  <div className="flex items-center justify-between gap-4 sketch-card-warm rounded-2xl px-4 py-3">
-                    <div>
-                      <p className="text-sm font-semibold text-ink">Frame spacing</p>
-                      <p className="text-xs text-walnut">Smaller intervals catch quick text flashes.</p>
-                    </div>
-                    <select
-                      value={sampleIntervalSec}
-                      onChange={(e) => setSampleIntervalSec(Number(e.target.value))}
-                      className="rounded-xl bg-white border border-ink/20 px-3 py-2 text-sm font-semibold text-ink min-h-[42px]"
-                    >
-                      <option value={1}>Every 1 sec</option>
-                      <option value={2}>Every 2 sec</option>
-                      <option value={3}>Every 3 sec</option>
-                    </select>
-                  </div>
-
-                  {ocrProgress && (
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-xs font-medium text-ink">
-                        <span>{ocrProgress.label}</span>
-                        <span className="tabular-nums">{ocrProgress.pct}%</span>
-                      </div>
-                      <div className="h-2.5 rounded-full bg-linen overflow-hidden border border-parchment">
-                        <div
-                          className="h-full bg-terracotta transition-all duration-200"
-                          style={{ width: `${ocrProgress.pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <button
-                      onClick={handleRunVideoOCR}
-                      disabled={busy || !selectedVideo}
-                      className="sketch-btn-primary flex-1 min-h-[48px] px-5 rounded-2xl text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
-                    >
-                      {busy && !serverBusy ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Film className="w-4 h-4" />
-                      )}
-                      {busy && !serverBusy ? 'Scanning video frames…' : 'Scan video text'}
-                    </button>
-                    {serverTools?.canProcessUploads && (
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="url"
+                        value={urlInput}
+                        onChange={(e) => setUrlInput(e.target.value)}
+                        placeholder="https://www.instagram.com/reel/..."
+                        className="flex-1 rounded-xl bg-white border-[1.5px] border-ink/20 px-3.5 py-2.5 text-sm text-ink placeholder:text-walnut/55 min-h-[46px]"
+                      />
                       <button
                         type="button"
-                        onClick={() => void handleServerVideoProcess('upload')}
-                        disabled={busy || !selectedVideo}
-                        className="sketch-btn-secondary min-h-[48px] px-4 rounded-2xl text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50 whitespace-nowrap"
+                        onClick={() => void handleServerVideoProcess()}
+                        disabled={busy || !urlInput.trim() || (serverTools !== null && !serverTools.canFetchUrls)}
+                        className="sketch-btn-primary px-5 py-2.5 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2 min-h-[46px] whitespace-nowrap disabled:opacity-50"
                       >
                         {serverBusy ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
                         ) : (
-                          <Server className="w-4 h-4 text-sage" />
+                          <Server className="w-4 h-4" />
                         )}
-                        Transcribe on server
+                        {serverBusy ? 'Processing…' : 'Process Reel'}
                       </button>
+                    </div>
+                    {serverTools !== null && !serverTools.canFetchUrls && (
+                      <p className="text-xs text-walnut leading-relaxed">
+                        Automatic Reel processing is enabled on your self-hosted VPS deployment. On this host, switch to <strong className="text-ink">Link &amp; Caption</strong> to paste the caption or recipe text.
+                      </p>
                     )}
                   </div>
                 </div>
