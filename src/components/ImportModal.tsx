@@ -208,7 +208,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       sourceUrl: data.sourceUrl || fallbackUrl,
       creatorHandle: data.creatorHandle || '',
       extractionSource: 'blog',
-      coverImageKey: suggestCoverKey(data.title || '', parsedIngs, tags),
+      coverImageKey: suggestCoverKey(data.title || '', parsedIngs, tags, parsedSteps, data.description || ''),
       prepMinutes: data.prepMinutes,
       cookMinutes: data.cookMinutes,
       baseServings: data.baseServings || 4,

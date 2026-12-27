@@ -28,7 +28,7 @@ const AISLE_KEYWORDS: Array<{ aisle: Aisle; words: string[] }> = [
   {
     aisle: 'Protein',
     words: [
-      'chicken', 'beef', 'steak', 'pork', 'bacon', 'sausage', 'salmon', 'shrimp',
+      'chicken', 'drumstick', 'thigh', 'wings', 'beef', 'steak', 'pork', 'bacon', 'sausage', 'salmon', 'shrimp',
       'prawn', 'tuna', 'cod', 'fish', 'tofu', 'tempeh', 'turkey', 'lamb', 'prosciutto',
       'pancetta', 'egg white', 'ground beef', 'ground turkey', 'chickpea', 'lentil',
     ],
@@ -971,7 +971,7 @@ export function parseCaptionToRecipe(
     sourceUrl: meta?.sourceUrl?.trim() || '',
     creatorHandle: detectedCreator,
     extractionSource: meta?.extractionSource || 'caption',
-    coverImageKey: suggestCoverKey(detectedTitle, ingredients, tags),
+    coverImageKey: suggestCoverKey(detectedTitle, ingredients, tags, steps),
     prepMinutes: detectedPrep,
     cookMinutes: detectedCook,
     baseServings: detectedServings,
@@ -1586,7 +1586,7 @@ export function mergeRecipeSources(input: {
     sourceUrl: (input.sourceUrl || captionParsed?.sourceUrl || '').trim(),
     creatorHandle: (captionParsed?.creatorHandle || input.creatorHandle || '').trim(),
     extractionSource: input.extractionSource || (usedCaptionIngredients ? 'caption' : 'ocr'),
-    coverImageKey: suggestCoverKey(finalTitle, finalIngredients, finalTags),
+    coverImageKey: suggestCoverKey(finalTitle, finalIngredients, finalTags, finalSteps, captionParsed?.description || ''),
     prepMinutes: captionParsed?.prepMinutes,
     cookMinutes: captionParsed?.cookMinutes,
     baseServings: captionParsed?.baseServings || 4,
@@ -1606,7 +1606,9 @@ export function mergeRecipeSources(input: {
 export function suggestCoverKey(
   title: string,
   ingredients: Array<{ item: string }> = [],
-  tags: string[] = []
+  tags: string[] = [],
+  steps: Array<{ text: string }> = [],
+  description = ''
 ): string {
   const hasWord = (text: string, words: string[]) =>
     words.some((w) => {
@@ -1614,9 +1616,14 @@ export function suggestCoverKey(
       return new RegExp(`\\b${escaped}\\b`, 'i').test(text);
     });
 
+  // Strip flavoring/stock phrases so "chicken broth" or "beef bouillon" doesn't misclassify a non-meat dish
+  const stripBrothWords = (text: string) =>
+    text.replace(/\b(?:chicken|beef|pork|turkey|vegetable|veggie|fish|seafood)\s+(?:broth|stock|bouillon|base|powder|seasoning|flavor(?:ing)?|cubes?|paste)\b/gi, '');
+
   const t = title || '';
   const tagText = tags.join(' ');
-  const ingText = ingredients.map((i) => i.item).join(' ');
+  const ingText = stripBrothWords(ingredients.map((i) => i.item).join(' '));
+  const bodyText = stripBrothWords(`${description} ${steps.map((s) => s.text).join(' ')}`);
 
   if (hasWord(t, ['soup', 'stew', 'chili', 'broth', 'chowder', 'bisque', 'ramen', 'pho', 'gumbo', 'curry'])) {
     return 'soup';
@@ -1635,21 +1642,33 @@ export function suggestCoverKey(
   ) {
     return 'dessert';
   }
-  if (hasWord(t, ['chicken', 'wings', 'drumstick', 'drumsticks', 'thighs', 'turkey']) || hasWord(ingText, ['chicken', 'drumsticks'])) {
-    return 'chicken';
+
+  const chickenTitleWords = ['chicken', 'chickens', 'chkn', 'wings', 'wing', 'drumstick', 'drumsticks', 'thigh', 'thighs', 'breast', 'breasts', 'tender', 'tenders', 'turkey', 'poultry'];
+  const chickenBodyWords = ['chicken', 'chickens', 'chkn', 'drumstick', 'drumsticks', 'chicken thigh', 'chicken thighs', 'chicken breast', 'chicken breasts', 'chicken wings', 'turkey'];
+  const beefTitleWords = ['beef', 'steak', 'burger', 'burgers', 'brisket', 'ribeye', 'sirloin', 'meatball', 'meatballs', 'ragu', 'bolognese', 'roast beef'];
+  const beefBodyWords = ['beef', 'steak', 'chuck roast', 'brisket', 'ribeye', 'sirloin'];
+  const porkTitleWords = ['pork', 'bacon', 'ham', 'sausage', 'prosciutto', 'pancetta', 'carnitas', 'ribs', 'pork chop'];
+  const porkBodyWords = ['pork', 'bacon', 'sausage', 'pancetta', 'prosciutto', 'pork chop'];
+  const seafoodTitleWords = ['salmon', 'shrimp', 'prawn', 'prawns', 'fish', 'tuna', 'cod', 'tilapia', 'crab', 'lobster', 'scallop', 'scallops', 'calamari', 'seafood'];
+  const seafoodBodyWords = ['salmon', 'shrimp', 'prawn', 'prawns', 'tuna', 'cod', 'tilapia', 'crab', 'lobster', 'scallops'];
+  const tofuTitleWords = ['tofu', 'tempeh', 'edamame', 'chickpea', 'chickpeas', 'lentil', 'lentils'];
+  const tofuBodyWords = ['tofu', 'tempeh'];
+
+  if (hasWord(t, chickenTitleWords) || hasWord(ingText, chickenBodyWords)) return 'chicken';
+  if (hasWord(t, beefTitleWords) || hasWord(ingText, beefBodyWords)) return 'beef';
+  if (hasWord(t, porkTitleWords) || hasWord(ingText, porkBodyWords)) return 'pork';
+  if (hasWord(t, seafoodTitleWords) || hasWord(ingText, seafoodBodyWords)) return 'seafood';
+  if (hasWord(t, tofuTitleWords) || hasWord(ingText, tofuBodyWords)) return 'tofu';
+
+  // Fallback: check recipe description & steps (e.g. when OCR missed the protein ingredient line or title is generic)
+  if (bodyText.trim()) {
+    if (hasWord(bodyText, chickenBodyWords)) return 'chicken';
+    if (hasWord(bodyText, beefBodyWords)) return 'beef';
+    if (hasWord(bodyText, porkBodyWords)) return 'pork';
+    if (hasWord(bodyText, seafoodBodyWords)) return 'seafood';
+    if (hasWord(bodyText, tofuBodyWords)) return 'tofu';
   }
-  if (hasWord(t, ['beef', 'steak', 'burger', 'burgers', 'brisket', 'ribeye', 'sirloin', 'meatball', 'meatballs', 'ragu', 'bolognese', 'roast beef']) || hasWord(ingText, ['beef', 'steak', 'chuck roast'])) {
-    return 'beef';
-  }
-  if (hasWord(t, ['pork', 'bacon', 'ham', 'sausage', 'prosciutto', 'pancetta', 'carnitas', 'ribs', 'pork chop']) || hasWord(ingText, ['pork', 'bacon', 'sausage', 'pancetta'])) {
-    return 'pork';
-  }
-  if (hasWord(t, ['salmon', 'shrimp', 'prawn', 'prawns', 'fish', 'tuna', 'cod', 'tilapia', 'crab', 'lobster', 'scallop', 'scallops', 'calamari', 'seafood']) || hasWord(ingText, ['salmon', 'shrimp', 'prawn', 'tuna', 'cod'])) {
-    return 'seafood';
-  }
-  if (hasWord(t, ['tofu', 'tempeh', 'edamame', 'chickpea', 'chickpeas', 'lentil', 'lentils']) || hasWord(ingText, ['tofu', 'tempeh'])) {
-    return 'tofu';
-  }
+
   return 'other';
 }
 
