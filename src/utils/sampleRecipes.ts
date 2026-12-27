@@ -3,11 +3,11 @@ import { makeId } from './recipeEngine';
 
 export const COVER_ART_MAP: Record<string, string> = {
   hero: '/src/assets/images/hero_cookbook_spread_1798252660765.jpg',
-  chicken: '/src/assets/images/cover_chicken_1798255069099.jpg',
-  beef: '/src/assets/images/cover_beef_1798255070079.jpg',
-  pork: '/src/assets/images/cover_pork_1798255070615.jpg',
-  seafood: '/src/assets/images/cover_seafood_1798255071261.jpg',
-  tofu: '/src/assets/images/cover_tofu_1798255071449.jpg',
+  chicken: '/src/assets/images/protein_chicken_1798366241992.jpg',
+  beef: '/src/assets/images/protein_beef_1798366242224.jpg',
+  pork: '/src/assets/images/protein_pork_1798366246371.jpg',
+  seafood: '/src/assets/images/protein_seafood_1798366247834.jpg',
+  tofu: '/src/assets/images/protein_tofu_1798366247803.jpg',
   dessert: '/src/assets/images/cover_dessert_1798255071047.jpg',
   salad: '/src/assets/images/cover_salad_1798255072532.jpg',
   soup: '/src/assets/images/cover_soup_1798255075859.jpg',

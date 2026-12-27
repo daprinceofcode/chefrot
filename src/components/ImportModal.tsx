@@ -619,7 +619,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             </h2>
             <p className="text-xs text-walnut mt-0.5">
               {stage === 'input'
-                ? 'Parsed locally first — AI polish is optional.'
+                ? 'Parsed using state of the art ChefRot technology.'
                 : `Source: ${draft.extractionSource}`}
             </p>
           </div>
@@ -800,7 +800,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 <div>
                   <p className="text-sm font-semibold text-ink">Want cleaner text or nutrition estimates?</p>
                   <p className="text-xs text-walnut mt-0.5">
-                    Optional text-only tidy that never uploads your video.
+                    Optional text-only tidy up.
                   </p>
                 </div>
                 <button
