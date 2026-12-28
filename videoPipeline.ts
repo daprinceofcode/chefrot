@@ -3,6 +3,7 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import { promisify } from 'util';
+import { cleanRecipeTitle } from './src/utils/captionLinks';
 
 const execFileAsync = promisify(execFile);
 
@@ -456,7 +457,7 @@ export async function fetchReelMetadataOnly(
     } else if (typeof info.uploader === 'string' && info.uploader) {
       creatorHandle = `@${info.uploader.replace(/^@/, '')}`;
     }
-    if (typeof info.title === 'string') title = info.title.slice(0, 120);
+    if (typeof info.title === 'string') title = cleanRecipeTitle(info.title);
     return { captionText, creatorHandle, title };
   } catch {
     return null;
@@ -527,7 +528,7 @@ export async function processReelUrlLocally(reelUrl: string): Promise<LocalVideo
         } else if (typeof info.uploader === 'string' && info.uploader) {
           creatorHandle = `@${info.uploader.replace(/^@/, '')}`;
         }
-        if (typeof info.title === 'string') title = info.title.slice(0, 120);
+        if (typeof info.title === 'string') title = cleanRecipeTitle(info.title);
       } catch {
         // Ignore malformed metadata JSON
       }

@@ -127,3 +127,105 @@ export function captionLooksLikeRecipe(caption: string): boolean {
 
   return measuredLines >= 2 || (sawIngHeader && linesAfterHeader >= 2);
 }
+
+const GENERIC_NON_TITLE_RE =
+  /^(?:untitled(?:\s+reel)?(?:\s+recipe)?|recipe|full\s+recipe|the\s+recipe|easy\s+recipe|ingredients?|instructions?|directions?|method|steps?|caption|video|reel|post|instagram|tiktok|youtube|facebook|link\s+in\s+bio|see\s+(?:caption|below)|check\s+caption|check\s+bio|read\s+(?:caption|below)|recipe\s+(?:below|in\s+bio|in\s+caption))$/i;
+
+const TITLE_CTA_STRIP_RES: RegExp[] = [
+  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)(?:comment|drop|type|reply)\s+(?:["'“”‘’]?[a-z0-9_]+["'“”‘’]?\s+)?(?:below\s+)?(?:and\s+i['’]?ll|to\s+get|for\s+(?:the|a|my))\b.*$/i,
+  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)(?:comment|drop|type|reply)\s+["'“”‘’]?recipe["'“”‘’]?\b.*$/i,
+  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)i['’]?ll\s+(?:dm|send|message)\s+you\b.*$/i,
+  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)dm\s+me\b.*$/i,
+  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)(?:get\s+the\s+|the\s+)?(?:full\s+)?recipe\s+(?:is\s+)?(?:in\s+(?:my\s+)?bio|linked?\s+(?:in|below)|below|in\s+the\s+comments?)\b.*$/i,
+  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)link\s+in\s+(?:my\s+)?bio\b.*$/i,
+  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)follow\s+(?:me\s+)?for\s+more\b.*$/i,
+  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)save\s+this\b.*$/i,
+  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)tag\s+a\s+friend\b.*$/i,
+  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)share\s+this\b.*$/i,
+  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)like\s*(?:&|and)\s*(?:follow|save|subscribe)\b.*$/i,
+  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)don['’]?t\s+forget\s+to\s+(?:follow|save|like|subscribe)\b.*$/i,
+];
+
+/**
+ * Strip social-media wrapper prefixes (e.g. "Ben Chelin on Instagram:", "Video by user"),
+ * call-to-action promo phrases (e.g. "Comment Recipe and I'll send you the recipe"),
+ * hashtags, emojis, and leftover quotes from candidate recipe titles.
+ * Returns '' when nothing meaningful remains so callers fall back to a cleaner source.
+ */
+export function cleanRecipeTitle(raw: string): string {
+  let s = (raw || '')
+    .replace(/\r\n/g, ' ')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!s) return '';
+
+  // Reject pure social-platform / uploader metadata titles outright
+  if (
+    /^@?[a-z0-9._\s-]{1,60}\s*\(\s*@[a-z0-9._]+\s*\)\s*[•·|\-–—]\s*(?:instagram|tiktok|threads).*$/i.test(s) ||
+    /^(?:video|reel|post|photo)\s+by\s+@?[a-z0-9._\s-]{1,60}$/i.test(s) ||
+    /^instagram(?:\s+(?:reel|post|video|photo))?\s*[:|\-–—•·]?\s*$/i.test(s)
+  ) {
+    return '';
+  }
+
+  // Strip "<Creator Name> on Instagram:" / "on TikTok:" / "on YouTube:" wrapper prefixes
+  s = s.replace(
+    /^[^:\n]{1,70}\s+on\s+(?:instagram|tiktok|youtube|facebook|threads)\s*:?\s*/i,
+    ''
+  );
+  // Strip trailing "| Instagram", "• Instagram reel", etc.
+  s = s.replace(/\s*[|•·\-–—]\s*(?:instagram|tiktok|youtube(?:\s+shorts)?|facebook|threads).*$/i, '');
+
+  // Strip leading/trailing wrapping quotes left over from og:title (`Creator on Instagram: "Title"`)
+  s = s.replace(/^["'“”‘’]+\s*/, '').replace(/\s*["'“”‘’]+\.?$/, '');
+
+  // Strip series prefixes like "Day 14:", "Ep. 3 -", "Part 2:"
+  s = s.replace(/^(?:day|ep\.?|episode|part)\s+\d+(?:\s+of\s+\d+)?\s*[:|\-–—]\s*/i, '');
+
+  // Strip emojis, hashtags, and "(VIDEO)" / "[VIDEO]" markers
+  s = s
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]+/gu, ' ')
+    .replace(/\s+#[a-zA-Z0-9_]+/g, '')
+    .replace(/^#[a-zA-Z0-9_]+\s*/g, '')
+    .replace(/\s*[[(]\s*video\s*[\])]\s*/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Strip promo / call-to-action clauses (even when they make up the entire string)
+  for (const re of TITLE_CTA_STRIP_RES) {
+    s = s.replace(re, '').trim();
+  }
+  if (
+    /^(?:comment|drop|type|reply|dm\s+me|follow\s+(?:me|for)|save\s+this|tag\s+a|link\s+in\s+bio|full\s+recipe|grab\s+the\s+recipe|check\s+out\s+my|try\s+this\s+viral|don['’]?t\s+forget\s+to)\b/i.test(
+      s
+    ) &&
+    /(?:recipe|bio|link|comment|dm|send|message|follow|save|tag|profile)/i.test(s)
+  ) {
+    return '';
+  }
+
+  // Strip leftover quotes, colons, dashes, and stray punctuation around edges
+  s = s
+    .replace(/^["'“”‘’\s•·\-–—:|,.!]+/, '')
+    .replace(/["'“”‘’\s•·\-–—:|,]+$/, '')
+    .replace(/\.+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // If still a long caption blurb, grab the first clean sentence/clause when concise
+  if (s.length > 80) {
+    const firstClause = s.split(/(?<=[.!?])\s+|\s+[|—–]\s+/)[0]?.trim() || '';
+    if (firstClause.length >= 3 && firstClause.length <= 75) {
+      s = firstClause.replace(/[.!?]+$/, '').trim();
+    } else {
+      return '';
+    }
+  }
+
+  if (s.length < 3 || !/[a-zA-Z]{3,}/.test(s) || GENERIC_NON_TITLE_RE.test(s)) {
+    return '';
+  }
+
+  return s.slice(0, 100).trim();
+}

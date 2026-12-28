@@ -18,6 +18,7 @@ import {
   convertIngredientDisplay,
   convertStepTemperatures,
   formatTimerSeconds,
+  getIngredientEmoji,
   playTimerChime,
   toDateKey,
 } from '../utils/recipeEngine';
@@ -424,6 +425,9 @@ export const RecipeDetail: React.FC<RecipeDetailProps> = ({
                         done ? 'line-through text-walnut/55' : 'text-ink'
                       }`}
                     >
+                      <span aria-hidden="true" className="mr-2 select-none">
+                        {getIngredientEmoji(ing.item, ing.aisle)}
+                      </span>
                       {amountText && <strong className="font-semibold tabular-nums">{amountText} </strong>}
                       {unitText && <span>{unitText} </span>}
                       <span>{ing.item}</span>

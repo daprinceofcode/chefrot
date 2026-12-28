@@ -16,6 +16,7 @@ import {
   convertIngredientDisplay,
   convertStepTemperatures,
   formatTimerSeconds,
+  getIngredientEmoji,
   playTimerChime,
 } from '../utils/recipeEngine';
 
@@ -277,6 +278,9 @@ export const CookMode: React.FC<CookModeProps> = ({
                       {done && <Check className="w-3.5 h-3.5" />}
                     </span>
                     <span className={`text-sm ${done ? 'line-through text-cream/45' : 'text-cream'}`}>
+                      <span aria-hidden="true" className="mr-2 select-none">
+                        {getIngredientEmoji(ing.item, ing.aisle)}
+                      </span>
                       {amountText && <strong className="tabular-nums">{amountText} </strong>}
                       {unitText && <span>{unitText} </span>}
                       <span>{ing.item}</span>

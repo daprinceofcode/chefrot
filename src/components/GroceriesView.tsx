@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Check, Plus, ShoppingBasket, Trash2 } from 'lucide-react';
 import type { Aisle, GroceryItem } from '../types';
 import { AISLES } from '../types';
-import { classifyAisle, formatQuantity } from '../utils/recipeEngine';
+import { classifyAisle, formatQuantity, getIngredientEmoji } from '../utils/recipeEngine';
 import { WavyDivider } from './Doodles';
 
 interface GroceriesViewProps {
@@ -191,6 +191,9 @@ export const GroceriesView: React.FC<GroceriesViewProps> = ({
                               item.checked ? 'line-through text-walnut/55' : 'text-ink'
                             }`}
                           >
+                            <span aria-hidden="true" className="mr-2 select-none">
+                              {getIngredientEmoji(item.name, item.aisle)}
+                            </span>
                             {qty && <strong className="font-semibold tabular-nums">{qty} </strong>}
                             {item.unit && <span>{item.unit} </span>}
                             <span>{item.name}</span>

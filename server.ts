@@ -16,6 +16,7 @@ import {
 } from './videoPipeline';
 import {
   captionLooksLikeRecipe,
+  cleanRecipeTitle,
   extractWebsiteUrlsFromCaption,
 } from './src/utils/captionLinks';
 
@@ -613,7 +614,7 @@ app.post('/api/fetch-recipe-meta', async (req: Request, res: Response) => {
       source: isInstagram ? 'instagram' : 'web',
       foundRecipe: false,
       isLoginWalled: isLikelyWall,
-      title: isLikelyWall ? '' : cleanTitle.replace(/\s*\|\s*Instagram.*$/i, '').slice(0, 120),
+      title: isLikelyWall ? '' : cleanRecipeTitle(cleanTitle),
       creatorHandle: !isLikelyWall && igHandleMatch ? `@${igHandleMatch[1].replace(/^@/, '')}` : '',
       captionText: isLikelyWall ? '' : extractedCaption.slice(0, 6000),
       message: isLikelyWall
