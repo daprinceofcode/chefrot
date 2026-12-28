@@ -4,6 +4,7 @@ import {
   Check,
   ClipboardPaste,
   Film,
+  Flag,
   Link2,
   Loader2,
   Plus,
@@ -12,7 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { Aisle, Collection, Ingredient, RecipeDraft, RecipeStep } from '../types';
+import type { Aisle, Collection, ImportReportMode, Ingredient, RecipeDraft, RecipeStep } from '../types';
 import { AISLES } from '../types';
 import {
   classifyAisle,
@@ -40,6 +41,13 @@ interface ImportModalProps {
   collections: Collection[];
   onClose: () => void;
   onSave: (draft: RecipeDraft) => Promise<void>;
+  onReportIssue?: (payload: {
+    sourceUrl?: string;
+    description: string;
+    importMode: ImportReportMode;
+    recipeTitle?: string;
+    captionSnippet?: string;
+  }) => Promise<void>;
   onToast: (msg: string) => void;
 }
 
@@ -54,6 +62,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   collections,
   onClose,
   onSave,
+  onReportIssue,
   onToast,
 }) => {
   const [stage, setStage] = useState<'input' | 'preview'>('input');
@@ -73,6 +82,13 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [aiBusy, setAiBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [newTag, setNewTag] = useState('');
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportUrl, setReportUrl] = useState('');
+  const [reportText, setReportText] = useState('');
+  const [includeSnippet, setIncludeSnippet] = useState(true);
+  const [reportSending, setReportSending] = useState(false);
+  const [reportSent, setReportSent] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
   const autoParsedKeyRef = useRef('');
   const isOpenRef = useRef(open);
   isOpenRef.current = open;
@@ -99,6 +115,13 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   useEffect(() => {
     if (!open) {
       autoParsedKeyRef.current = '';
+      setReportOpen(false);
+      setReportUrl('');
+      setReportText('');
+      setIncludeSnippet(true);
+      setReportSending(false);
+      setReportSent(false);
+      setReportError(null);
       return;
     }
     setNotice(null);
@@ -1183,6 +1206,162 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                     {ocrRawText}
                   </pre>
                 </details>
+              )}
+            </div>
+          )}
+
+          {/* Report an import issue (available on input & preview stages) */}
+          {onReportIssue && !editingDraft && (
+            <div className="mt-5 pt-4 border-t border-parchment">
+              {!reportOpen ? (
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReportUrl((urlInput || draft.sourceUrl || '').trim());
+                      setReportSent(false);
+                      setReportError(null);
+                      setIncludeSnippet(Boolean(captionInput.trim() || ocrRawText.trim()));
+                      setReportOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-walnut hover:text-terracotta transition-colors min-h-[36px]"
+                  >
+                    <Flag className="w-3.5 h-3.5" />
+                    Reel didn&apos;t import properly? Report an issue
+                  </button>
+                  {reportSent && (
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-sage">
+                      <Check className="w-3.5 h-3.5" />
+                      Sent
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="sketch-card-warm rounded-2xl p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-terracotta">
+                      <Flag className="w-3.5 h-3.5" />
+                      Report an import issue
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setReportOpen(false)}
+                      aria-label="Close report form"
+                      className="text-walnut hover:text-ink p-1 rounded-lg"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-walnut mb-1">
+                      Reel or recipe URL <span className="font-normal">(optional)</span>
+                    </label>
+                    <input
+                      type="url"
+                      maxLength={1000}
+                      value={reportUrl}
+                      onChange={(e) => setReportUrl(e.target.value)}
+                      placeholder="https://www.instagram.com/reel/..."
+                      className="w-full rounded-xl bg-white border-[1.5px] border-ink/20 px-3.5 py-2 text-sm text-ink placeholder:text-walnut/50 min-h-[42px]"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-semibold text-walnut">
+                        What went wrong?
+                      </label>
+                      <span className="text-[11px] text-walnut/70 tabular-nums">
+                        {reportText.length}/1500
+                      </span>
+                    </div>
+                    <textarea
+                      rows={3}
+                      maxLength={1500}
+                      value={reportText}
+                      onChange={(e) => {
+                        setReportText(e.target.value);
+                        if (reportError) setReportError(null);
+                      }}
+                      placeholder="e.g., Missing some ingredients, grabbed the wrong first step, or couldn't read the video…"
+                      className="w-full rounded-xl bg-white border-[1.5px] border-ink/20 px-3.5 py-2.5 text-sm text-ink placeholder:text-walnut/50 resize-y"
+                    />
+                  </div>
+
+                  {(captionInput.trim() || ocrRawText.trim()) && (
+                    <label className="flex items-start gap-2 text-xs text-walnut cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={includeSnippet}
+                        onChange={(e) => setIncludeSnippet(e.target.checked)}
+                        className="mt-0.5 rounded border-ink/30 text-terracotta focus:ring-terracotta"
+                      />
+                      <span>Include a snippet of the caption or scanned text to help diagnose it</span>
+                    </label>
+                  )}
+
+                  {reportError && (
+                    <p className="text-xs font-medium text-terracotta">{reportError}</p>
+                  )}
+
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={reportSending}
+                      onClick={async () => {
+                        const trimmed = reportText.trim();
+                        if (trimmed.length < 5) {
+                          setReportError('Please write a short description (at least 5 characters).');
+                          return;
+                        }
+                        setReportSending(true);
+                        setReportError(null);
+                        try {
+                          const rawSnippet = includeSnippet
+                            ? (captionInput.trim() || ocrRawText.trim()).slice(0, 1000)
+                            : '';
+                          const reportMode: ImportReportMode =
+                            stage === 'preview' ? 'preview' : mode === 'ocr' ? 'ocr' : 'link';
+                          await onReportIssue({
+                            sourceUrl: (reportUrl || '').trim().slice(0, 1000) || undefined,
+                            description: trimmed.slice(0, 1500),
+                            importMode: reportMode,
+                            recipeTitle:
+                              stage === 'preview' && draft.title.trim()
+                                ? draft.title.trim().slice(0, 160)
+                                : undefined,
+                            captionSnippet: rawSnippet || undefined,
+                          });
+                          setReportText('');
+                          setReportSent(true);
+                          setReportOpen(false);
+                        } catch (err) {
+                          setReportError(
+                            err instanceof Error ? err.message : 'Could not send report right now.'
+                          );
+                        } finally {
+                          setReportSending(false);
+                        }
+                      }}
+                      className="sketch-btn-primary px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 min-h-[40px] disabled:opacity-55"
+                    >
+                      {reportSending ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Flag className="w-3.5 h-3.5" />
+                      )}
+                      {reportSending ? 'Sending…' : 'Send report'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReportOpen(false)}
+                      className="sketch-btn-secondary px-3.5 py-2 rounded-xl text-xs font-semibold min-h-[40px]"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           )}

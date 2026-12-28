@@ -15,6 +15,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  Bell,
   BookOpen,
   CalendarDays,
   FolderPlus,
@@ -45,6 +46,8 @@ import {
   type AllowedUser,
   type Collection,
   type GroceryItem,
+  type ImportReport,
+  type ImportReportMode,
   type MealPlanEntry,
   type MealSlot,
   type Recipe,
@@ -230,6 +233,9 @@ export default function App() {
   const [groceryItems, setGroceryItems] = useState<GroceryItem[]>([]);
   const [allowedUsers, setAllowedUsers] = useState<AllowedUser[]>([]);
   const [loadingWhitelist, setLoadingWhitelist] = useState(false);
+  const [importReports, setImportReports] = useState<ImportReport[]>([]);
+  const [loadingReports, setLoadingReports] = useState(false);
+  const [adminSection, setAdminSection] = useState<'whitelist' | 'reports'>('whitelist');
   const [loadingLibrary, setLoadingLibrary] = useState(true);
 
   // Filters
@@ -536,6 +542,45 @@ export default function App() {
     return unsub;
   }, [authReady, uid, isAdmin, accessState]);
 
+  // Attach import reports listener ONLY for the verified root admin
+  useEffect(() => {
+    if (!authReady || !uid || !isAdmin || accessState !== 'allowed') {
+      setImportReports([]);
+      setLoadingReports(false);
+      return;
+    }
+    setLoadingReports(true);
+    const unsub = onSnapshot(
+      query(collection(db, 'importReports'), limit(100)),
+      (snap) => {
+        const toMillis = (v: unknown): number => {
+          if (v && typeof v === 'object' && 'toMillis' in v && typeof (v as { toMillis: () => number }).toMillis === 'function') {
+            return (v as { toMillis: () => number }).toMillis();
+          }
+          return 0;
+        };
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<ImportReport, 'id'>) }))
+          .sort((a, b) => {
+            if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
+            return toMillis(b.createdAt) - toMillis(a.createdAt);
+          });
+        setImportReports(list);
+        setLoadingReports(false);
+      },
+      (err) => {
+        setLoadingReports(false);
+        handleFirestoreError(err, OperationType.LIST, 'importReports');
+      }
+    );
+    return unsub;
+  }, [authReady, uid, isAdmin, accessState]);
+
+  const openReportsCount = useMemo(
+    () => importReports.filter((r) => r.status === 'open').length,
+    [importReports]
+  );
+
   // --- Admin Whitelist Actions ---
   const handleAddAllowedUser = async (email: string, note: string) => {
     if (!uid || !isAdmin) return;
@@ -564,6 +609,68 @@ export default function App() {
     try {
       await deleteDoc(doc(db, 'allowedUsers', entry.id));
       showToast(`Removed ${entry.email} from whitelist.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path);
+    }
+  };
+
+  // --- Import Issue Report Actions ---
+  const handleSubmitImportReport = async (payload: {
+    sourceUrl?: string;
+    description: string;
+    importMode: ImportReportMode;
+    recipeTitle?: string;
+    captionSnippet?: string;
+  }) => {
+    if (!uid || !normalizedEmail) {
+      throw new Error('Please sign in first to send a report.');
+    }
+    const reportId = makeId('rep');
+    const path = `importReports/${reportId}`;
+    try {
+      await setDoc(
+        doc(db, 'importReports', reportId),
+        cleanObject({
+          reporterUid: uid,
+          reporterEmail: normalizedEmail,
+          sourceUrl: payload.sourceUrl ? payload.sourceUrl.slice(0, 1000) : undefined,
+          description: payload.description.slice(0, 1500),
+          importMode: payload.importMode,
+          recipeTitle: payload.recipeTitle ? payload.recipeTitle.slice(0, 160) : undefined,
+          captionSnippet: payload.captionSnippet ? payload.captionSnippet.slice(0, 1000) : undefined,
+          status: 'open',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+      showToast('Report sent — thanks for letting us know!');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path);
+      throw err;
+    }
+  };
+
+  const handleToggleReportStatus = async (report: ImportReport) => {
+    if (!uid || !isAdmin) return;
+    const nextStatus = report.status === 'open' ? 'resolved' : 'open';
+    const path = `importReports/${report.id}`;
+    try {
+      await updateDoc(doc(db, 'importReports', report.id), {
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+      showToast(nextStatus === 'resolved' ? 'Marked report resolved.' : 'Reopened report.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  };
+
+  const handleDeleteReport = async (report: ImportReport) => {
+    if (!uid || !isAdmin) return;
+    const path = `importReports/${report.id}`;
+    try {
+      await deleteDoc(doc(db, 'importReports', report.id));
+      showToast('Deleted report.');
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, path);
     }
@@ -1186,6 +1293,7 @@ export default function App() {
               <button
                 onClick={() => {
                   setSelectedRecipeId(null);
+                  setAdminSection('whitelist');
                   setTab('admin');
                 }}
                 className={`whitespace-nowrap shrink-0 transition-colors hover:text-ink inline-flex items-center gap-1.5 ${
@@ -1214,6 +1322,40 @@ export default function App() {
               <button
                 onClick={() => {
                   setSelectedRecipeId(null);
+                  setAdminSection('reports');
+                  setTab('admin');
+                }}
+                aria-label={
+                  openReportsCount > 0
+                    ? `${openReportsCount} open import ${openReportsCount === 1 ? 'report' : 'reports'}`
+                    : 'Import reports'
+                }
+                title={
+                  openReportsCount > 0
+                    ? `${openReportsCount} new import ${openReportsCount === 1 ? 'report' : 'reports'}`
+                    : 'Import reports'
+                }
+                className={`relative min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl hover:bg-linen transition-colors ${
+                  openReportsCount > 0
+                    ? 'text-terracotta'
+                    : tab === 'admin' && adminSection === 'reports'
+                    ? 'text-ink bg-linen'
+                    : 'text-walnut hover:text-ink'
+                }`}
+              >
+                <Bell className="w-4 h-4" />
+                {openReportsCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-terracotta text-cream text-[10px] font-bold flex items-center justify-center leading-none border-2 border-cream tabular-nums">
+                    {openReportsCount > 9 ? '9+' : openReportsCount}
+                  </span>
+                )}
+              </button>
+            )}
+            {isAdmin && (
+              <button
+                onClick={() => {
+                  setSelectedRecipeId(null);
+                  setAdminSection('whitelist');
                   setTab('admin');
                 }}
                 aria-label="Admin whitelist settings"
@@ -1298,8 +1440,14 @@ export default function App() {
           <AdminPanel
             entries={allowedUsers}
             loading={loadingWhitelist}
+            reports={importReports}
+            loadingReports={loadingReports}
+            initialSection={adminSection}
             onAddUser={handleAddAllowedUser}
             onRemoveUser={handleRemoveAllowedUser}
+            onToggleReportStatus={handleToggleReportStatus}
+            onDeleteReport={handleDeleteReport}
+            onToast={showToast}
           />
         ) : (
           /* Cookbook Grid View */
@@ -1628,6 +1776,7 @@ export default function App() {
           setDeepLinkPastePrompt(false);
         }}
         onSave={saveRecipe}
+        onReportIssue={handleSubmitImportReport}
         onToast={showToast}
       />
 

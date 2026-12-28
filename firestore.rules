@@ -80,6 +80,28 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidImportReport(data) {
+      return data.keys().hasAll([
+          'reporterUid', 'reporterEmail', 'description',
+          'importMode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'reporterUid', 'reporterEmail', 'sourceUrl', 'description',
+          'importMode', 'recipeTitle', 'captionSnippet', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.reporterUid is string && isValidId(data.reporterUid)
+        && isValidEmail(data.reporterEmail)
+        && isOptionalString(data, 'sourceUrl', 1000)
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 1500
+        && data.importMode in ['link', 'ocr', 'preview']
+        && isOptionalString(data, 'recipeTitle', 160)
+        && isOptionalString(data, 'captionSnippet', 1000)
+        && data.status in ['open', 'resolved']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidNutrition(n) {
       return n is map
         && n.keys().hasOnly(['calories', 'proteinG', 'carbsG', 'fatG', 'fiberG'])
@@ -193,6 +215,32 @@ service cloud.firestore {
       allow delete: if isAdmin()
         && isValidEmail(emailId)
         && emailId != 'jaccossetty@gmail.com';
+    }
+
+    // User-submitted Reel / recipe import failure reports (PII-isolated: only root admin can list, update, delete)
+    match /importReports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        isAdmin() ||
+        (isWhitelisted() && existing().reporterUid == request.auth.uid)
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(reportId)
+        && isValidImportReport(incoming())
+        && isWhitelisted()
+        && incoming().reporterUid == request.auth.uid
+        && incoming().reporterEmail == request.auth.token.email.lower()
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reportId)
+        && isValidImportReport(incoming())
+        && isAdmin()
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().reporterEmail == existing().reporterEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(reportId) && isAdmin();
     }
 
     match /users/{uid}/recipes/{recipeId} {

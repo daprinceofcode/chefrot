@@ -142,3 +142,20 @@ export interface AllowedUser {
   note?: string;
   createdAt?: unknown;
 }
+
+export type ImportReportStatus = 'open' | 'resolved';
+export type ImportReportMode = 'link' | 'ocr' | 'preview';
+
+export interface ImportReport {
+  id: string;
+  reporterUid: string;
+  reporterEmail: string;
+  sourceUrl?: string;
+  description: string;
+  importMode: ImportReportMode;
+  recipeTitle?: string;
+  captionSnippet?: string;
+  status: ImportReportStatus;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}

@@ -22,3 +22,11 @@
 10. **Unbounded ingredients array**: User A creates a recipe with 120 ingredients -> `PERMISSION_DENIED`.
 11. **Malformed document ID**: User A creates `/users/{userA}/recipes/bad$id!@#` -> `PERMISSION_DENIED`.
 12. **Invalid aisle enum**: User A creates a grocery item with `aisle: "Hardware"` -> `PERMISSION_DENIED`.
+
+## ImportReport Invariants
+1. Only verified whitelisted users can create `/importReports/{reportId}`, with `reporterUid == request.auth.uid`, `reporterEmail == request.auth.token.email.lower()`, `status == 'open'`, and server timestamps `createdAt == updatedAt == request.time`.
+2. Non-admin users cannot `list`, `update`, or `delete` `/importReports`, and can only `get` their own report (`existing().reporterUid == request.auth.uid`).
+3. Only the verified root admin (`jaccossetty@gmail.com`) can `list` all reports, toggle `status` between `'open'` and `'resolved'` (via `affectedKeys().hasOnly(['status', 'updatedAt'])`), or `delete` reports.
+4. `reporterUid`, `reporterEmail`, and `createdAt` are immutable on update.
+5. `description` is bounded to 5–1500 chars; `sourceUrl` <= 1000 chars; `recipeTitle` <= 160 chars; `captionSnippet` <= 1000 chars.
+6. Spoofed `reporterEmail`, pre-resolved `status: 'resolved'` on create, or shadow fields on create/update are rejected (`PERMISSION_DENIED`).

@@ -86,12 +86,34 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "addedByUid", "addedByEmail", "createdAt"]
+    },
+    "ImportReport": {
+      "title": "ImportReport",
+      "description": "A user-submitted report describing a Reel or recipe import issue for admin review.",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterEmail": { "type": "string", "minLength": 5, "maxLength": 160, "pattern": "^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$" },
+        "sourceUrl": { "type": "string", "maxLength": 1000 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "importMode": { "type": "string", "enum": ["link", "ocr", "preview"] },
+        "recipeTitle": { "type": "string", "maxLength": 160 },
+        "captionSnippet": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterUid", "reporterEmail", "description", "importMode", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/allowedUsers/{emailId}": {
       "schema": { "$ref": "#/entities/AllowedUser" },
       "description": "Google account email whitelist controlling app access. Document ID is the lowercase email address."
+    },
+    "/importReports/{reportId}": {
+      "schema": { "$ref": "#/entities/ImportReport" },
+      "description": "User-submitted reports when a Reel or recipe fails to import properly. Readable in full and manageable solely by the root admin."
     },
     "/users/{uid}/recipes/{recipeId}": {
       "schema": { "$ref": "#/entities/Recipe" },
