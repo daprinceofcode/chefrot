@@ -26,6 +26,7 @@ import {
 } from '../utils/recipeEngine';
 import { tryExtractRecipeFromPastedText } from '../utils/browserRecipeImport';
 import { extractWebsiteUrlsFromCaption } from '../utils/captionLinks';
+import { polishRecipeLocally } from '../utils/localNutritionPolish';
 import { DOODLE_COVERS, RecipeCover, WavyDivider } from './Doodles';
 
 interface ImportModalProps {
@@ -505,76 +506,43 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
 
 
-  // Opt-In Text-Only AI Polish & Nutrition Estimate (~500–1,000 text tokens)
+  // Local deterministic text polish & USDA-based nutrition estimate (instant, zero API keys)
   const handlePolishWithAI = async () => {
-    const rawPieces = [
-      draft.title,
-      draft.description,
-      'Ingredients:',
-      ...draft.ingredients.map((i) =>
-        [i.amount ?? '', i.unit, i.item, i.prepNote ? `, ${i.prepNote}` : ''].join(' ').trim()
-      ),
-      'Steps:',
-      ...draft.steps.map((s) => `${s.order}. ${s.text}`),
-      ocrRawText ? `\nExtra OCR text:\n${ocrRawText}` : '',
-      captionInput.trim() ? `\nOriginal caption:\n${captionInput.trim()}` : '',
-    ].join('\n');
-
     setAiBusy(true);
     setNotice(null);
     try {
-      const res = await fetch('/api/polish-recipe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: draft.title,
-          baseServings: draft.baseServings,
-          rawText: rawPieces,
-        }),
+      const result = polishRecipeLocally({
+        title: draft.title,
+        description: draft.description,
+        prepMinutes: draft.prepMinutes,
+        cookMinutes: draft.cookMinutes,
+        baseServings: draft.baseServings,
+        notes: draft.notes,
+        tags: draft.tags,
+        ingredients: draft.ingredients,
+        steps: draft.steps,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setNotice({ kind: 'warn', text: data.error || 'Could not polish right now.' });
-        return;
-      }
-      const r = data.recipe;
+
       setDraft((prev) => ({
         ...prev,
-        title: r.title || prev.title,
-        description: r.description ?? prev.description,
-        prepMinutes: typeof r.prepMinutes === 'number' && r.prepMinutes > 0 ? r.prepMinutes : prev.prepMinutes,
-        cookMinutes: typeof r.cookMinutes === 'number' && r.cookMinutes > 0 ? r.cookMinutes : prev.cookMinutes,
-        baseServings: typeof r.baseServings === 'number' && r.baseServings > 0 ? r.baseServings : prev.baseServings,
+        ...result.draft,
         extractionSource: 'ai-polished',
-        notes: r.notes ?? prev.notes,
-        tags: Array.isArray(r.tags) && r.tags.length ? r.tags.slice(0, 10) : prev.tags,
-        ingredients: Array.isArray(r.ingredients)
-          ? r.ingredients.map((ing: Partial<Ingredient>) => ({
-              id: makeId('ing'),
-              amount: typeof ing.amount === 'number' && ing.amount > 0 ? ing.amount : null,
-              unit: ing.unit || '',
-              item: ing.item || '',
-              prepNote: ing.prepNote || '',
-              aisle: AISLES.includes(ing.aisle as Aisle)
-                ? (ing.aisle as Aisle)
-                : classifyAisle(ing.item || ''),
-            }))
-          : prev.ingredients,
-        steps: Array.isArray(r.steps)
-          ? r.steps.map((s: Partial<RecipeStep>, idx: number) => ({
-              order: idx + 1,
-              text: s.text || '',
-              durationSeconds:
-                typeof s.durationSeconds === 'number' && s.durationSeconds > 0
-                  ? s.durationSeconds
-                  : detectStepDurationSeconds(s.text || ''),
-            }))
-          : prev.steps,
-        nutrition: r.nutrition || prev.nutrition,
       }));
-      onToast('Tidied text & added estimated nutrition!');
+
+      if (result.matchedCount === 0 && result.totalCount > 0) {
+        setNotice({
+          kind: 'warn',
+          text: 'Tidied text locally, though none of those ingredients matched the built-in nutrition table yet.',
+        });
+      } else {
+        onToast(
+          result.totalCount > 0
+            ? `Tidied locally & estimated nutrition (${result.matchedCount}/${result.totalCount} ingredients matched)!`
+            : 'Tidied recipe text locally!'
+        );
+      }
     } catch {
-      setNotice({ kind: 'warn', text: 'AI polish is unreachable right now. Your draft is safe!' });
+      setNotice({ kind: 'warn', text: 'Could not polish right now. Your draft is safe!' });
     } finally {
       setAiBusy(false);
     }

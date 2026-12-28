@@ -19,6 +19,8 @@ import {
   cleanRecipeTitle,
   extractWebsiteUrlsFromCaption,
 } from './src/utils/captionLinks';
+import { parseCaptionToRecipe } from './src/utils/recipeEngine';
+import { polishRecipeLocally } from './src/utils/localNutritionPolish';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -746,16 +748,8 @@ app.post('/api/local-video/process', (req: Request, res: Response) => {
   })();
 });
 
-// --- Route 2: Opt-In Light-Text Gemini Polish & Estimated Nutrition ---
-app.post('/api/polish-recipe', async (req: Request, res: Response) => {
-  if (!ai) {
-    res.status(503).json({
-      error:
-        'Gemini API key is not configured in Secrets yet. The local parser still works completely without it!',
-    });
-    return;
-  }
-
+// --- Route 2: Local Deterministic Polish & Estimated Nutrition (no API key needed) ---
+app.post('/api/polish-recipe', (req: Request, res: Response) => {
   const rawText = typeof req.body?.rawText === 'string' ? req.body.rawText.trim() : '';
   const draftTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
   const baseServings = Number(req.body?.baseServings) > 0 ? Number(req.body.baseServings) : 4;
@@ -765,107 +759,27 @@ app.post('/api/polish-recipe', async (req: Request, res: Response) => {
     return;
   }
 
-  const boundedText = rawText.slice(0, 8000);
+  const parsed = parseCaptionToRecipe(rawText.slice(0, 8000), {
+    title: draftTitle,
+    baseServings,
+  });
+  const result = polishRecipeLocally({
+    title: parsed.title,
+    description: parsed.description,
+    prepMinutes: parsed.prepMinutes,
+    cookMinutes: parsed.cookMinutes,
+    baseServings,
+    notes: parsed.notes,
+    tags: parsed.tags,
+    ingredients: parsed.ingredients,
+    steps: parsed.steps,
+  });
 
-  try {
-    const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
-      store: false,
-      system_instruction:
-        'You are a concise cookbook editor. Clean up messy recipe captions or OCR text into structured JSON. Preserve exact ingredients and quantities from the source—never invent missing ingredients or steps. If cooking steps are truly absent from the text, return an empty steps array and explain in notes. Estimate reasonable per-serving nutrition (calories, proteinG, carbsG, fatG, fiberG) based on the listed ingredients and servings. Assign each ingredient an aisle from: Produce, Dairy & Eggs, Protein, Pantry, Spices & Herbs, Bakery & Grains, Other. Extract timer durationSeconds on steps when explicit times are mentioned (0 if none).',
-      input: `Current title hint: ${draftTitle || 'Untitled'}\nServings hint: ${baseServings}\n\nRecipe text:\n${boundedText}`,
-      generation_config: {
-        thinking_level: 'low',
-      },
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            title: { type: 'string' },
-            description: { type: 'string' },
-            prepMinutes: { type: 'number' },
-            cookMinutes: { type: 'number' },
-            baseServings: { type: 'number' },
-            notes: { type: 'string' },
-            tags: { type: 'array', items: { type: 'string' } },
-            ingredients: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  amount: { type: 'number' },
-                  unit: { type: 'string' },
-                  item: { type: 'string' },
-                  prepNote: { type: 'string' },
-                  aisle: {
-                    type: 'string',
-                    enum: [
-                      'Produce',
-                      'Dairy & Eggs',
-                      'Protein',
-                      'Pantry',
-                      'Spices & Herbs',
-                      'Bakery & Grains',
-                      'Other',
-                    ],
-                  },
-                },
-                required: ['item', 'aisle'],
-              },
-            },
-            steps: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  order: { type: 'number' },
-                  text: { type: 'string' },
-                  durationSeconds: { type: 'number' },
-                },
-                required: ['order', 'text'],
-              },
-            },
-            nutrition: {
-              type: 'object',
-              properties: {
-                calories: { type: 'number' },
-                proteinG: { type: 'number' },
-                carbsG: { type: 'number' },
-                fatG: { type: 'number' },
-                fiberG: { type: 'number' },
-              },
-              required: ['calories', 'proteinG', 'carbsG', 'fatG', 'fiberG'],
-            },
-          },
-          required: ['title', 'ingredients', 'steps', 'nutrition'],
-        },
-      },
-    });
-
-    const outputText = interaction.output_text?.trim();
-    if (!outputText) {
-      res.status(502).json({ error: 'Gemini returned an empty response. Please try again.' });
-      return;
-    }
-
-    const parsed = JSON.parse(outputText);
-    res.json({ recipe: parsed });
-  } catch (err) {
-    console.error('Gemini polish error:', err);
-    const message = err instanceof Error ? err.message : String(err);
-    if (message.includes('429') || message.includes('RESOURCE_EXHAUSTED')) {
-      res.status(429).json({
-        error:
-          'API quota limit reached for now. Your local parser is still completely available!',
-      });
-      return;
-    }
-    res.status(500).json({
-      error: `Could not polish recipe right now (${message.slice(0, 120)}). Try again or save your draft.`,
-    });
-  }
+  res.json({
+    recipe: result.draft,
+    matchedCount: result.matchedCount,
+    totalCount: result.totalCount,
+  });
 });
 
 // --- Frontend Serving (Vite dev middleware or built dist/) ---

@@ -42,7 +42,7 @@ const SOURCE_LABELS: Record<Recipe['extractionSource'], string> = {
   caption: 'From caption',
   blog: 'From blog link',
   ocr: 'From video OCR',
-  'ai-polished': 'AI polished',
+  'ai-polished': 'Polished',
   manual: 'Written manually',
 };
 
