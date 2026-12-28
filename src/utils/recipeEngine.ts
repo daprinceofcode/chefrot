@@ -21,7 +21,7 @@ const AISLE_KEYWORDS: Array<{ aisle: Aisle; words: string[] }> = [
   {
     aisle: 'Dairy & Eggs',
     words: [
-      'butter', 'milk', 'cream', 'heavy cream', 'sour cream', 'yogurt', 'greek yogurt',
+      'butter', 'milk', 'cream', 'heavy cream', 'sour cream', 'yogurt', 'yoghurt', 'greek yogurt', 'greek yoghurt',
       'cheese', 'parmesan', 'mozzarella', 'cheddar', 'feta', 'ricotta', 'cream cheese',
       'egg', 'eggs', 'ghee', 'buttermilk', 'mascarpone', 'half-and-half', 'creme fraiche',
     ],
@@ -29,7 +29,7 @@ const AISLE_KEYWORDS: Array<{ aisle: Aisle; words: string[] }> = [
   {
     aisle: 'Protein',
     words: [
-      'chicken', 'drumstick', 'thigh', 'wings', 'beef', 'steak', 'pork', 'bacon', 'sausage', 'salmon', 'shrimp',
+      'chicken', 'drumstick', 'thigh', 'wings', 'beef', 'mince', 'steak', 'pork', 'bacon', 'sausage', 'salmon', 'shrimp',
       'prawn', 'tuna', 'cod', 'fish', 'tofu', 'tempeh', 'turkey', 'lamb', 'prosciutto',
       'pancetta', 'egg white', 'ground beef', 'ground turkey', 'chickpea', 'lentil',
     ],
@@ -40,7 +40,7 @@ const AISLE_KEYWORDS: Array<{ aisle: Aisle; words: string[] }> = [
       'garlic', 'onion', 'shallot', 'scallion', 'green onion', 'spring onion', 'tomato',
       'cherry tomato', 'lemon', 'lime', 'orange', 'avocado', 'cilantro', 'parsley', 'basil',
       'mint', 'dill', 'chive', 'ginger', 'carrot', 'celery', 'bell pepper', 'jalapeno',
-      'chili', 'spinach', 'kale', 'arugula', 'lettuce', 'cucumber', 'zucchini', 'mushroom',
+      'chili', 'chilli', 'spinach', 'kale', 'arugula', 'lettuce', 'cucumber', 'zucchini', 'courgette', 'mushroom',
       'potato', 'sweet potato', 'broccoli', 'cauliflower', 'cabbage', 'blueberry',
       'raspberry', 'strawberry', 'blackberry', 'berry', 'berries', 'apple', 'pear', 'banana',
       'corn', 'pea', 'asparagus', 'eggplant', 'radish', 'herb',
@@ -71,28 +71,35 @@ const AISLE_KEYWORDS: Array<{ aisle: Aisle; words: string[] }> = [
 ];
 
 export function classifyAisle(itemName: string): Aisle {
-  const lower = itemName.toLowerCase();
-  // Check exact-ish multi-word matches first (e.g. olive oil -> Pantry, garlic powder -> Spices)
-  for (const group of AISLE_KEYWORDS) {
-    for (const w of group.words) {
-      if (lower.includes(w)) return group.aisle;
+  const matchAisle = (text: string): Aisle => {
+    const lower = text.toLowerCase();
+    for (const group of AISLE_KEYWORDS) {
+      for (const w of group.words) {
+        if (lower.includes(w)) return group.aisle;
+      }
     }
+    return 'Other';
+  };
+  const withoutParens = itemName.replace(/\([^)]*\)/g, '').trim();
+  if (withoutParens && withoutParens !== itemName) {
+    const headAisle = matchAisle(withoutParens);
+    if (headAisle !== 'Other') return headAisle;
   }
-  return 'Other';
+  return matchAisle(itemName);
 }
 
 const INGREDIENT_EMOJI_RULES: Array<[RegExp, string]> = [
   // Multi-word specifics first
   [/\b(?:soy sauce|tamari|teriyaki|hoisin|oyster sauce|worcestershire|fish sauce)\b/i, '🫙'],
   [/\b(?:hot sauce|sriracha|gochujang|sambal|chili crisp|chili oil)\b/i, '🌶️'],
-  [/\b(?:olive oil|vegetable oil|canola oil|avocado oil|sesame oil|coconut oil|neutral oil|cooking oil|oil)\b/i, '🫒'],
+  [/\b(?:olive oil|vegetable oil|canola oil|avocado oil|sesame oil|coconut oil|neutral oil|cooking oil|oil)\b/i, '🫙'],
   [/\b(?:peanut butter|almond butter|tahini)\b/i, '🥜'],
   [/\b(?:cream cheese|sour cream|heavy cream|whipping cream|creme fraiche|mascarpone)\b/i, '🥛'],
   [/\b(?:green onions?|spring onions?|scallions?|chives?)\b/i, '🧅'],
   [/\b(?:sweet potatoes?)\b/i, '🍠'],
   [/\b(?:bell peppers?|capsicum)\b/i, '🫑'],
-  [/\b(?:chili flakes?|red pepper flakes?|cayenne|paprika|chili|chile|jalapeno|serrano)\b/i, '🌶️'],
-  [/\b(?:garlic powder|onion powder|ginger powder|curry powder|cumin|turmeric|cinnamon|nutmeg|cardamom|coriander|garam masala|five spice|italian seasoning|msg|bouillon|baking powder|baking soda|vanilla)\b/i, '🧂'],
+  [/\b(?:chili flakes?|red pepper flakes?|cayenne|paprika|harissa|chili|chilli|chile|jalapeno|serrano)\b/i, '🌶️'],
+  [/\b(?:garlic powder|onion powder|ginger powder|curry powder|cumin|turmeric|cinnamon|nutmeg|cardamom|coriander|garam masala|ras el hanout|five spice|italian seasoning|msg|bouillon|baking powder|baking soda|vanilla)\b/i, '🧂'],
   [/\b(?:black pepper|white pepper|peppercorns?|pepper)\b/i, '🧂'],
   [/\b(?:sea salt|kosher salt|table salt|salt)\b/i, '🧂'],
   [/\b(?:brown sugar|powdered sugar|caster sugar|icing sugar|sugar|honey|maple syrup|agave)\b/i, '🍯'],
@@ -100,7 +107,7 @@ const INGREDIENT_EMOJI_RULES: Array<[RegExp, string]> = [
   [/\b(?:tomato paste|tomato sauce|canned tomato|crushed tomato|cherry tomato|tomatoes?|tomato)\b/i, '🍅'],
   [/\b(?:corn\s*starch|potato starch|tapioca|all[- ]purpose flour|bread flour|flour)\b/i, '🌾'],
   [/\b(?:chicken broth|beef broth|vegetable broth|broth|stock|dashi|water)\b/i, '🥣'],
-  [/\b(?:coconut milk|almond milk|oat milk|buttermilk|milk|half[- ]and[- ]half|yogurt)\b/i, '🥛'],
+  [/\b(?:coconut milk|almond milk|oat milk|buttermilk|milk|half[- ]and[- ]half|yogurt|yoghurt)\b/i, '🥛'],
   [/\b(?:mayo|mayonnaise|mustard|dijon|ketchup|miso)\b/i, '🫙'],
   [/\b(?:egg\s*whites?|egg\s*yolks?|eggs?|egg)\b/i, '🥚'],
   [/\b(?:butter|ghee|margarine)\b/i, '🧈'],
@@ -108,7 +115,7 @@ const INGREDIENT_EMOJI_RULES: Array<[RegExp, string]> = [
   // Proteins
   [/\b(?:chicken|drumsticks?|thighs?|wings?|turkey|poultry)\b/i, '🍗'],
   [/\b(?:bacon|prosciutto|pancetta)\b/i, '🥓'],
-  [/\b(?:beef|steak|ribeye|sirloin|brisket|lamb|pork|ham|sausage|carnitas)\b/i, '🥩'],
+  [/\b(?:beef|mince|steak|ribeye|sirloin|brisket|lamb|pork|ham|sausage|carnitas)\b/i, '🥩'],
   [/\b(?:shrimp|prawns?|lobster|crab|scallops?)\b/i, '🦐'],
   [/\b(?:salmon|tuna|cod|tilapia|fish|trout|mackerel|sardine|anchov)\b/i, '🐟'],
   [/\b(?:tofu|tempeh)\b/i, '🧊'],
@@ -122,13 +129,13 @@ const INGREDIENT_EMOJI_RULES: Array<[RegExp, string]> = [
   [/\b(?:oranges?|orange)\b/i, '🍊'],
   [/\b(?:avocados?|avocado)\b/i, '🥑'],
   [/\b(?:carrots?|carrot)\b/i, '🥕'],
-  [/\b(?:broccoli)\b/i, '🥦'],
+  [/\b(?:broccoli|cauliflower)\b/i, '🥦'],
   [/\b(?:corn)\b/i, '🌽'],
   [/\b(?:potatoes?|potato)\b/i, '🥔'],
   [/\b(?:mushrooms?|mushroom)\b/i, '🍄'],
-  [/\b(?:cucumbers?|cucumber|zucchini)\b/i, '🥒'],
+  [/\b(?:cucumbers?|cucumber|zucchini|courgettes?|courgette)\b/i, '🥒'],
   [/\b(?:eggplants?|aubergine)\b/i, '🍆'],
-  [/\b(?:spinach|kale|arugula|lettuce|cabbage|bok choy|greens?)\b/i, '🥬'],
+  [/\b(?:spinach|kale|arugula|lettuce|cabbage|bok choy|greens)\b/i, '🥬'],
   [/\b(?:cilantro|parsley|basil|mint|dill|rosemary|thyme|sage|oregano|herbs?|bay lea)\b/i, '🌿'],
   [/\b(?:apples?|apple)\b/i, '🍎'],
   [/\b(?:bananas?|banana)\b/i, '🍌'],
@@ -159,10 +166,20 @@ const AISLE_FALLBACK_EMOJI: Record<Aisle, string> = {
 };
 
 export function getIngredientEmoji(itemName: string, aisle?: Aisle): string {
-  const lower = (itemName || '').toLowerCase();
-  for (const [re, emoji] of INGREDIENT_EMOJI_RULES) {
-    if (re.test(lower)) return emoji;
+  const matchEmoji = (text: string): string | null => {
+    const lower = (text || '').toLowerCase();
+    for (const [re, emoji] of INGREDIENT_EMOJI_RULES) {
+      if (re.test(lower)) return emoji;
+    }
+    return null;
+  };
+  const withoutParens = (itemName || '').replace(/\([^)]*\)/g, '').trim();
+  if (withoutParens && withoutParens !== itemName) {
+    const headEmoji = matchEmoji(withoutParens);
+    if (headEmoji) return headEmoji;
   }
+  const direct = matchEmoji(itemName);
+  if (direct) return direct;
   const resolvedAisle = aisle || classifyAisle(itemName);
   return AISLE_FALLBACK_EMOJI[resolvedAisle] || '🥄';
 }
@@ -281,7 +298,8 @@ export function isLikelySpokenDialogueLine(raw: string): boolean {
 const COOKING_UNIT_PATTERN =
   '(?:tsp|tbsp|tbs|teaspoons?|tablespoons?|cups?|oz|ounces?|lb|lbs|pounds?|g|gr|grams?|kg|kilograms?|ml|milliliters?|l|liters?|cloves?|pinch(?:es)?|dash(?:es)?|cans?|jars?|bunch(?:es)?|slices?|sticks?|sprigs?|stalks?|heads?|pieces?|pcs?|bags?|packs?|packages?|inch(?:es)?|drops?|handfuls?)';
 
-const COOKING_UNIT_REGEX = new RegExp(`\\b${COOKING_UNIT_PATTERN}\\.?(?=\\s|$|[,;.)])`, 'i');
+// Use (?<=\d) so compact quantities like "1kg", "500g", "2tbsp", "1/2cup" match cleanly (since \d and letters are both \w)
+const COOKING_UNIT_REGEX = new RegExp(`(?:^|\\b|(?<=\\d))${COOKING_UNIT_PATTERN}\\.?(?=\\s|$|[,;.)])`, 'i');
 
 const QTY_TOKEN_PATTERN = '(?:\\d+(?:\\s+\\d+\\/\\d+|\\s*[¼½¾⅓⅔⅛]|\\/\\d+|\\.\\d+)?(?:\\s*[-–—]\\s*\\d+(?:\\/\\d+|\\.\\d+)?)?|\\.\\d+|[¼½¾⅓⅔⅛])';
 
@@ -393,11 +411,15 @@ function looksLikeMeasuredIngredient(raw: string): boolean {
     return true;
   }
 
-  // Case 2: Leading quantity with space for short counted items (e.g. "2 eggs", "3 avocados", "1 large onion")
+  // Case 2: Leading quantity with space for short counted items (e.g. "2 eggs", "1 whole cauliflower, florets, roasted...", "1 heap of kale, salted and pan fried")
+  const isNumberedListStep = /^\d+[.)]\s+[A-Z]/.test(norm);
   const hasLeadingQtySpaced =
     /^(?:\d+(?:\s+\d+\/\d+|\s*[¼½¾⅓⅔⅛]|\/\d+|\.\d+|\s*[-–]\s*\d+)?|[¼½¾⅓⅔⅛])\s+[a-zA-Z]/.test(norm);
-  if (hasLeadingQtySpaced && norm.split(/\s+/).length <= 5 && !/[.!?]$/.test(norm)) {
-    return true;
+  if (hasLeadingQtySpaced && !isNumberedListStep) {
+    const head = norm.split(/[,(]/)[0].trim();
+    if (head.split(/\s+/).length <= 5 && !/[.!?]$/.test(head)) {
+      return true;
+    }
   }
 
   // Case 3: Trailing quantity + cooking unit (common on Reel overlays: "Olive oil - 2 tbsp", "Chicken: 1 lb", "Garlic (3 cloves)", "LIGHT SOY SAUCE 3 TSP !")
@@ -440,7 +462,18 @@ export function parseSingleIngredientLine(rawLine: string): Ingredient | null {
       const first = results[0];
       let description = cleanOcrLine(first.description || cleaned);
       let prepNote = '';
-      const commaIdx = description.indexOf(',');
+      // Split prepNote only at a top-level comma (outside parentheses like "(Greek yoghurt, lemon juice, ...)")
+      let parenDepth = 0;
+      let commaIdx = -1;
+      for (let i = 0; i < description.length; i += 1) {
+        const ch = description[i];
+        if (ch === '(') parenDepth += 1;
+        else if (ch === ')' && parenDepth > 0) parenDepth -= 1;
+        else if (ch === ',' && parenDepth === 0 && i > 1) {
+          commaIdx = i;
+          break;
+        }
+      }
       if (commaIdx > 1) {
         prepNote = description.slice(commaIdx + 1).trim();
         description = description.slice(0, commaIdx).trim();
@@ -476,13 +509,17 @@ export function parseSingleIngredientLine(rawLine: string): Ingredient | null {
         unit = 'each';
       }
 
+      // Classify aisle by main ingredient first so parenthetical seasonings ("salt, pepper") don't override a dressing or protein
+      const itemOnlyAisle = classifyAisle(description);
+      const resolvedAisle = itemOnlyAisle !== 'Other' ? itemOnlyAisle : classifyAisle(`${description} ${prepNote}`);
+
       return {
         id: makeId('ing'),
         amount,
         unit: normalizeUnitDisplay(unit),
         item: description,
         prepNote,
-        aisle: classifyAisle(`${description} ${prepNote}`),
+        aisle: resolvedAisle,
       };
     }
   } catch {
@@ -712,6 +749,37 @@ function isNonIngredientMetaLine(raw: string): boolean {
   return false;
 }
 
+const COOKING_STEP_START_RE =
+  /^(?:step\s*\d+\b|\d+[.)]\s+|(?:preheat|heat|add|mix|stir|whisk|combine|pour|bake|boil|simmer|cook|sear|fry|saut[eé]|roast|grill|broil|blend|chop|dice|mince|slice|grate|shred|season|toss|spread|cover|drain|melt|coat|marinate|fold|transfer|place|arrange|drizzle|sprinkle|bring|reduce|flip|knead|roll|peel|mash|crush|beat|serve|garnish|plate|top|remove|let|finish|warm|cool|rest|set|brush|score|squeeze|scatter|stuff|wrap|layer|divide|spoon|ladle|baste|deglaze|strain|rinse|pat|dry|trim|cut|halve|quarter|pound|flatten|shape|form|brown|toast|char|blanch|steam|poach|braise|whip|cream|press|chill|freeze|refrigerate|soak|dissolve|check|taste|adjust|turn|lower|raise|increase|keep|continue|repeat|scoop|dip|dredge|shake|use|prepare|prep|make|start|begin|finally|lastly|next|then|now|meanwhile|while|when|once|after|before|in\s+(?:a|an|the)\s+(?:large|medium|small|hot|cold|separate|mixing|shallow|heavy|non[- ]?stick|cast[- ]?iron)?\s*(?:bowl|pan|pot|skillet|dish|tray|sheet|saucepan|oven|blender|food\s+processor|air\s+fryer|jar|cup|plate|wok)|on\s+(?:a|the)\s+(?:sheet|pan|baking|tray|stove|grill|board)|over\s+(?:low|medium|high)|using\s+(?:a|an|your|the))\b)/i;
+
+const COOKING_STEP_ACTION_CUE_RE =
+  /(?:\b(?:preheat|heat|add|mix|stir|whisk|combine|pour|bake|boil|simmer|cook|sear|fry|saut[eé]|roast|grill|broil|blend|chop|dice|mince|slice|grate|shred|season|toss|spread|cover|drain|melt|coat|marinate|fold|transfer|place|arrange|drizzle|sprinkle|bring\s+to|reduce|flip|knead|roll|peel|mash|crush|beat|serve|garnish|squeeze|scatter|score|brush|brown|toast|pat\s+dry)\b|\d{2,3}\s*°\s*[fc]\b|\b\d+\s*(?:-|–|to)?\s*\d*\s*(?:secs?|seconds?|mins?|minutes?|hrs?|hours?)\b|\buntil\s+(?:golden|crispy|crisp|tender|brown|soft|thick|bubbling|cooked|melted|fragrant|smooth|combined|sticky|translucent|charred|done|set)\b)/i;
+
+const DESCRIPTIVE_BLURB_CUE_RE =
+  /\b(?:juicy|crispy|creamy|fluffy|tender|homemade|bright|bold|savory|savoury|tangy|zesty|rich|hearty|delicious|flavorful|flavourful|fragrant|smoky|spicy|sweet|sticky|golden|velvety|silky|crunchy|vibrant|all\s+wrapped|all\s+tossed|all\s+served|all\s+layered|wrapped\s+in|tucked\s+in|served\s+(?:over|with|on|in)|topped\s+with|layered\s+with|drizzled\s+with|finished\s+with|packed\s+with|loaded\s+with|paired\s+with|nestled\s+in)\b/i;
+
+function isLikelyRecipeDescription(raw: string): boolean {
+  const s = (raw || '').trim();
+  if (s.length < 24 || s.length > 360) return false;
+  if (/^(?:step\s*\d+[:.)\-]?|\d+[.)])\s+/i.test(s)) return false;
+  if (COOKING_STEP_START_RE.test(s)) return false;
+  if (/\d{2,3}\s*°\s*[fc]\b/i.test(s)) return false;
+  if (/\b(?:for\s+)?\d+\s*(?:-|–|to)?\s*\d*\s*(?:secs?|seconds?|mins?|minutes?|hrs?|hours?)\b/i.test(s)) return false;
+  if (/\buntil\s+(?:golden|crispy|crisp|tender|brown|soft|thick|bubbling|cooked|melted|fragrant|smooth|combined|sticky|translucent|charred|done|set)\b/i.test(s)) return false;
+  // Reject lines with a clear imperative verb after a clause separator (e.g. "For the sauce, mix garlic and soy.")
+  if (/[,;:]\s*(?:add|mix|stir|whisk|combine|pour|bake|boil|simmer|cook|sear|fry|saut[eé]|roast|grill|broil|blend|chop|dice|mince|slice|grate|shred|season|toss|spread|cover|drain|melt|coat|marinate|fold|transfer|place|arrange|drizzle|sprinkle|squeeze|scatter|score|brush|serve|garnish|roll|top|plate)\b/i.test(s)) {
+    return false;
+  }
+  if (DESCRIPTIVE_BLURB_CUE_RE.test(s)) return true;
+  // No cooking action cues at all
+  return !COOKING_STEP_ACTION_CUE_RE.test(s);
+}
+
+const CAPTION_ING_HEADER_RE =
+  /^(?:ingredients?|what you(?:'ll| will)? need|you(?:'ll| will) need|for the (?:[a-z][a-z\s-]{1,28})|to serve)\s*:?\s*$/i;
+const CAPTION_STEP_HEADER_RE =
+  /^(?:instructions?|directions?|method|steps?|how (?:to|i) make(?:\s+(?:it|this|these|them))?|the method|here(?:'s| is) how (?:to|i) make(?:\s+(?:it|this))?|preparation|to make|to assemble)\s*:?\s*$/i;
+
 // --- Deterministic Caption / OCR Text -> Recipe Draft Parser (0 tokens) ---
 export function parseCaptionToRecipe(
   rawText: string,
@@ -734,14 +802,15 @@ export function parseCaptionToRecipe(
     .filter((l) => !(l.startsWith('#') && l.split(/\s+/).every((t) => t.startsWith('#'))));
 
   let detectedTitle = cleanRecipeTitle(meta?.title || '');
+  let detectedDescription = '';
   let detectedServings = meta?.baseServings || 4;
   let detectedPrep = meta?.prepMinutes;
   let detectedCook = meta?.cookMinutes;
   let detectedCreator = meta?.creatorHandle?.trim() || '';
   let detectedCourse = '';
 
-  const ingHeaderRegex = /^(?:ingredients|what you(?:'ll| will)? need|for the (?:sauce|marinade|base|topping|bowl|glaze|crumble|dressing)|you(?:'ll| will) need)\s*:?\s*$/i;
-  const stepHeaderRegex = /^(?:instructions|directions|method|steps|how to make|preparation|to make|to assemble)\s*:?\s*$/i;
+  const ingHeaderRegex = CAPTION_ING_HEADER_RE;
+  const stepHeaderRegex = CAPTION_STEP_HEADER_RE;
   const noteHeaderRegex = /^(?:notes?|tips?|chef'?s note|serve with|storage)\s*:?\s*$/i;
   const ignoreSectionHeaderRegex = /^(?:equipment|tools|utensils|nutrition(?:\s+(?:facts?|info(?:rmation)?))?|keywords?|course|cuisine|author|video|did you make this\??)\s*:?\s*$/i;
   const ignorePromoRegex = /^(?:save this|follow (?:me|for)|comment ["']?recipe|link in bio|drop a |like &|share this|tag a friend|tried this recipe\??|mention @)/i;
@@ -944,7 +1013,8 @@ export function parseCaptionToRecipe(
         }
       } else if (startsWithQty || isBullet) {
         const isPromoBullet = /\b(?:link in bio|follow (?:me|for)|comment\b|profile page|store bought|better than|recipe below|in the video|save this|tag a friend|dm me|full recipe)\b/i.test(cleanedIntro);
-        if (/^\d+[.)]\s+\S+\s+\S+\s+\S+\s+\S+/.test(cleanedIntro) && cleanedIntro.length > 42) {
+        if (/^\d+[.)]\s+[A-Z]/.test(cleanedIntro) && !looksLikeMeasuredIngredient(cleanedIntro)) {
+          mode = 'steps';
           stepLines.push(cleanedIntro);
         } else if (
           !isPromoBullet &&
@@ -955,9 +1025,17 @@ export function parseCaptionToRecipe(
           ingLines.push(cleanedIntro);
         }
       } else if (
+        !detectedDescription &&
+        !isLikelySpokenDialogueLine(cleanedIntro) &&
+        !/\b(?:link in bio|follow (?:me|for)|comment\b|profile page|recipe below|in the video|save this|tag a|dm me|full recipe)\b/i.test(cleanedIntro) &&
+        isLikelyRecipeDescription(cleanedIntro)
+      ) {
+        detectedDescription = cleanedIntro;
+      } else if (
         cleanedIntro.length > 45 &&
         /[.]/.test(cleanedIntro) &&
-        /\b(?:preheat|heat|add|mix|stir|whisk|combine|pour|bake|boil|simmer|cook|sear|fry|saut[eé]|roast|grill|broil|blend|chop|dice|mince|slice|grate|shred|season|toss|spread|cover|drain|melt|coat|marinate|fold|transfer|place|arrange|drizzle|sprinkle|bring to|reduce|flip|knead|roll|peel|mash|crush|whisk|beat|serve|garnish)\b/i.test(cleanedIntro) &&
+        !isLikelyRecipeDescription(cleanedIntro) &&
+        COOKING_STEP_ACTION_CUE_RE.test(cleanedIntro) &&
         !/\b(?:link in bio|follow (?:me|for)|comment\b|profile page|recipe below|in the video|save this|tag a|dm me|full recipe|best .* ever|my favorite|try this)\b/i.test(cleanedIntro)
       ) {
         stepLines.push(cleanedIntro);
@@ -965,10 +1043,44 @@ export function parseCaptionToRecipe(
     }
   }
 
+  // Extract inline cooking instructions tucked inside ingredient lines
+  // (e.g. "1kg lean beef mince, seasoned with salt, pepper & cumin, pan fried til browned")
+  const INLINE_COOKING_ACTION_RE =
+    /\b(?:pan[\s-]?fried|air[\s-]?fried|deep[\s-]?fried|stir[\s-]?fried|roasted|baked|grilled|steamed|boiled|simmered|saut[eé]ed|seared|fried|charred|braised|poached|blanched|toasted|browned|caramelis(?:ed|ing)|carameliz(?:ed|ing)|marinated|seasoned|salted\s+and|cooked\s+(?:in|with|until|til)|tossed\s+(?:in|with))\b/i;
+
+  const extractedComponentSteps: string[] = [];
   const ingredients = ingLines
     .filter((line) => !isNonIngredientMetaLine(line) && !isLikelyOcrGibberish(line) && !isLikelySpokenDialogueLine(line))
     .map(parseSingleIngredientLine)
-    .filter((i): i is Ingredient => Boolean(i));
+    .filter((i): i is Ingredient => Boolean(i))
+    .map((ing) => {
+      if (!ing.prepNote || !INLINE_COOKING_ACTION_RE.test(ing.prepNote)) return ing;
+      // Split prepNote clauses at top-level commas (outside parentheses)
+      const clauses: string[] = [];
+      let depth = 0;
+      let segStart = 0;
+      for (let i = 0; i < ing.prepNote.length; i += 1) {
+        const ch = ing.prepNote[i];
+        if (ch === '(') depth += 1;
+        else if (ch === ')' && depth > 0) depth -= 1;
+        else if (ch === ',' && depth === 0) {
+          clauses.push(ing.prepNote.slice(segStart, i).trim());
+          segStart = i + 1;
+        }
+      }
+      clauses.push(ing.prepNote.slice(segStart).trim());
+
+      const firstCookIdx = clauses.findIndex((c) => INLINE_COOKING_ACTION_RE.test(c));
+      if (firstCookIdx === -1) return ing;
+      const purePrep = clauses.slice(0, firstCookIdx).filter(Boolean).join(', ');
+      const cookingDetail = clauses.slice(firstCookIdx).filter(Boolean).join(', ');
+      if (cookingDetail.length >= 6) {
+        const label = ing.item.charAt(0).toUpperCase() + ing.item.slice(1);
+        const stepSentence = `${label}: ${cookingDetail}`.replace(/\.+$/, '') + '.';
+        extractedComponentSteps.push(stepSentence);
+      }
+      return { ...ing, prepNote: purePrep };
+    });
 
   const STEP_ABBREV_RE = /\b(?:tsp|tbsp|tbs|oz|lb|lbs|min|mins|hr|hrs|sec|secs|approx|deg|no|vs|etc|e\.g|i\.e)$/i;
 
@@ -1067,8 +1179,25 @@ export function parseCaptionToRecipe(
     return finalParts;
   };
 
-  const steps: RecipeStep[] = stepLines
-    .flatMap(splitStepParagraph)
+  const parsedStepTexts = stepLines.flatMap(splitStepParagraph);
+  // Place inline component cooking steps right after "Prepare all components." when present, otherwise before the numbered steps
+  let mergedStepTexts = parsedStepTexts;
+  if (extractedComponentSteps.length > 0) {
+    const prepAllIdx = parsedStepTexts.findIndex((t) =>
+      /\b(?:prepare|prep|cook)\s+all\s+(?:the\s+)?components\b/i.test(t)
+    );
+    if (prepAllIdx !== -1) {
+      mergedStepTexts = [
+        ...parsedStepTexts.slice(0, prepAllIdx + 1),
+        ...extractedComponentSteps,
+        ...parsedStepTexts.slice(prepAllIdx + 1),
+      ];
+    } else {
+      mergedStepTexts = [...extractedComponentSteps, ...parsedStepTexts];
+    }
+  }
+
+  const steps: RecipeStep[] = mergedStepTexts
     .map((text, idx) => ({
       order: idx + 1,
       text: text.trim(),
@@ -1152,11 +1281,11 @@ export function parseCaptionToRecipe(
 
   return {
     title: detectedTitle || 'Untitled Reel Recipe',
-    description: '',
+    description: detectedDescription,
     sourceUrl: meta?.sourceUrl?.trim() || '',
     creatorHandle: detectedCreator,
     extractionSource: meta?.extractionSource || 'caption',
-    coverImageKey: suggestCoverKey(detectedTitle, ingredients, tags, steps),
+    coverImageKey: suggestCoverKey(detectedTitle, ingredients, tags, steps, detectedDescription),
     prepMinutes: detectedPrep,
     cookMinutes: detectedCook,
     baseServings: detectedServings,
@@ -1503,7 +1632,7 @@ export function mergeRecipeSources(input: {
     : null;
 
   const hasExplicitCapIngHeader = captionText
-    ? /^(?:ingredients?|what you(?:'ll| will)? need|for the (?:sauce|marinade|base|topping|bowl|glaze|crumble|dressing)|you(?:'ll| will) need)\s*(?::|$)/im.test(captionText)
+    ? /^(?:ingredients?|what you(?:'ll| will)? need|you(?:'ll| will) need|for the (?:[a-z][a-z\s-]{1,28})|to serve)\s*(?::|$)/im.test(captionText)
     : false;
   const captionIngs = (captionParsed?.ingredients || []).filter(
     (i) =>
@@ -1518,10 +1647,8 @@ export function mergeRecipeSources(input: {
 
   const ignorePromoRegex =
     /^(?:save this|follow (?:me|for)|comment ["']?recipe|link in bio|drop a |like &|share this|tag a friend|tried this recipe\??|mention @)/i;
-  const ingHeaderRegex =
-    /^(?:ingredients?|what you(?:'ll| will)? need|for the (?:sauce|marinade|base|topping|bowl|glaze|crumble|dressing)|you(?:'ll| will) need)\s*:?\s*$/i;
-  const stepHeaderRegex =
-    /^(?:instructions?|directions?|method|steps?|how to make|preparation|to make|to assemble)\s*:?\s*$/i;
+  const ingHeaderRegex = CAPTION_ING_HEADER_RE;
+  const stepHeaderRegex = CAPTION_STEP_HEADER_RE;
 
   // Strictly parse OCR text separately so background noise/dialogue never pollutes ingredients
   const ocrIngredients: Ingredient[] = [];
@@ -1529,6 +1656,7 @@ export function mergeRecipeSources(input: {
   const seenOcrIngs = new Set<string>();
   const seenOcrSteps = new Set<string>();
   let ocrTitleCandidate = '';
+  let ocrDescriptionCandidate = '';
 
   if (ocrText) {
     let ocrMode: 'intro' | 'ingredients' | 'steps' = 'intro';
@@ -1635,6 +1763,12 @@ export function mergeRecipeSources(input: {
 
       if (line.length >= 18 && alphaWords.length >= 4) {
         const cleanedStep = line.replace(/^(?:step\s*\d+[:.)\-]?\s*|\d+[.)]\s*)/i, '').trim();
+        if (ocrMode !== 'steps' && isLikelyRecipeDescription(cleanedStep)) {
+          if (!ocrDescriptionCandidate && !isLikelySpokenDialogueLine(cleanedStep)) {
+            ocrDescriptionCandidate = cleanedStep;
+          }
+          continue;
+        }
         const stepKey = cleanedStep.toLowerCase();
         if (cleanedStep.length >= 12 && !seenOcrSteps.has(stepKey)) {
           seenOcrSteps.add(stepKey);
@@ -1666,6 +1800,12 @@ export function mergeRecipeSources(input: {
         isNonIngredientMetaLine(cleaned) ||
         isLikelyOcrGibberish(cleaned)
       ) {
+        continue;
+      }
+      if (isLikelyRecipeDescription(cleaned)) {
+        if (!ocrDescriptionCandidate && !isLikelySpokenDialogueLine(cleaned)) {
+          ocrDescriptionCandidate = cleaned;
+        }
         continue;
       }
       const alphaWords = cleaned.match(/[a-zA-Z]+/g) || [];
@@ -1749,7 +1889,7 @@ export function mergeRecipeSources(input: {
   };
 
   const hasExplicitCapStepHeader = captionText
-    ? /^(?:instructions?|directions?|method|steps?|how to make|preparation|to make|to assemble)\s*(?::|$)/im.test(captionText)
+    ? /^(?:instructions?|directions?|method|steps?|how (?:to|i) make(?:\s+(?:it|this|these|them))?|the method|here(?:'s| is) how (?:to|i) make(?:\s+(?:it|this))?|preparation|to make|to assemble)\s*(?::|$)/im.test(captionText)
     : false;
   const captionHasRealSteps = Boolean(
     captionParsed &&
@@ -1763,15 +1903,16 @@ export function mergeRecipeSources(input: {
       : ocrSteps;
 
   const finalTitle = pickCleanTitle(input.title, captionParsed?.title, ocrTitleCandidate);
+  const finalDescription = captionParsed?.description || ocrDescriptionCandidate || '';
   const finalTags = captionParsed?.tags ? [...captionParsed.tags] : [];
 
   const draft: RecipeDraft = {
     title: finalTitle,
-    description: captionParsed?.description || '',
+    description: finalDescription,
     sourceUrl: (input.sourceUrl || captionParsed?.sourceUrl || '').trim(),
     creatorHandle: (captionParsed?.creatorHandle || input.creatorHandle || '').trim(),
     extractionSource: input.extractionSource || (usedCaptionIngredients ? 'caption' : 'ocr'),
-    coverImageKey: suggestCoverKey(finalTitle, finalIngredients, finalTags, finalSteps, captionParsed?.description || ''),
+    coverImageKey: suggestCoverKey(finalTitle, finalIngredients, finalTags, finalSteps, finalDescription),
     prepMinutes: captionParsed?.prepMinutes,
     cookMinutes: captionParsed?.cookMinutes,
     baseServings: captionParsed?.baseServings || 4,
