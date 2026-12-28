@@ -638,7 +638,17 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             <p className="text-xs text-walnut mt-0.5">
               {stage === 'input'
                 ? 'Parsed using state of the art ChefRot technology.'
-                : `Source: ${draft.extractionSource}`}
+                : `Source: ${
+                    (
+                      {
+                        caption: 'Caption',
+                        blog: 'Blog link',
+                        ocr: 'Video scan',
+                        'ai-polished': 'Polished',
+                        manual: 'Manual entry',
+                      } as Record<string, string>
+                    )[draft.extractionSource] || draft.extractionSource
+                  }`}
             </p>
           </div>
           <button
@@ -813,7 +823,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           ) : (
             /* Preview & Edit Stage */
             <div className="space-y-5">
-              {/* Opt-in AI Polish strip */}
+              {/* Optional polish strip */}
               <div className="sketch-card-warm rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <p className="text-sm font-semibold text-ink">Want cleaner text or nutrition estimates?</p>
