@@ -801,7 +801,14 @@ export function parseCaptionToRecipe(
     // Strip hashtags-only lines at the end of Instagram captions
     .filter((l) => !(l.startsWith('#') && l.split(/\s+/).every((t) => t.startsWith('#'))));
 
-  let detectedTitle = cleanRecipeTitle(meta?.title || '');
+  const rawMetaTitle = cleanRecipeTitle(meta?.title || '');
+  let detectedTitle =
+    rawMetaTitle &&
+    !isLikelyOcrGibberish(rawMetaTitle) &&
+    !isNonIngredientMetaLine(rawMetaTitle) &&
+    !looksLikeMeasuredIngredient(rawMetaTitle)
+      ? rawMetaTitle
+      : '';
   let detectedDescription = '';
   let detectedServings = meta?.baseServings || 4;
   let detectedPrep = meta?.prepMinutes;
@@ -1008,7 +1015,12 @@ export function parseCaptionToRecipe(
       const isBullet = /^[•·\-*◦▪]\s*/.test(line);
       if (!detectedTitle && cleanedIntro.length >= 3 && cleanedIntro.length <= 120 && !startsWithQty && !isBullet && !isLikelySpokenDialogueLine(cleanedIntro)) {
         const candidateTitle = cleanRecipeTitle(cleanedIntro);
-        if (candidateTitle) {
+        if (
+          candidateTitle &&
+          !isLikelyOcrGibberish(candidateTitle) &&
+          !isNonIngredientMetaLine(candidateTitle) &&
+          !looksLikeMeasuredIngredient(candidateTitle)
+        ) {
           detectedTitle = candidateTitle;
         }
       } else if (startsWithQty || isBullet) {

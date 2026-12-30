@@ -205,6 +205,30 @@ const TITLE_CTA_STRIP_RES: RegExp[] = [
   /(?:^|\s*[.!?|•·\-–—,:]\s*|\s+)don['’]?t\s+forget\s+to\s+(?:follow|save|like|subscribe)\b.*$/i,
 ];
 
+const NON_TITLE_MEASURED_INGREDIENT_RE =
+  /^(?:[\s•·\-–—*◦▪✓✔□☐]+\s*)?(?:(?:\d+(?:\s+\d+\/\d+|\s*[¼½¾⅓⅔⅛]|\/\d+|\.\d+|\s*[-–]\s*\d+)?|[¼½¾⅓⅔⅛])\s*(?:tsp|tbsp|teaspoons?|tablespoons?|cups?|oz|ounces?|lb|lbs|pounds?|g|grams?|kg|kgs|ml|l|liters?|litres?|fl\.?\s*oz|cloves?|pinch(?:es)?|dash(?:es)?|cans?|jars?|bunch(?:es)?|slices?|sticks?|sprigs?|stalks?|pkg|packages?|packets?|scoops?|splash(?:es)?|drizzles?|handfuls?|heads?|fillets?|breasts?|thighs?|quarts?|pints?|gallons?)\.?(?=\s|$|[,;.)]))/i;
+
+const NON_TITLE_SECTION_OR_META_RE =
+  /^(?:ingredients?|instructions?|directions?|method|steps?|notes?|tips?|equipment|nutrition(?:\s+(?:facts?|info(?:rmation)?))?|prep(?:\s+time)?|cook(?:\s+time)?|total(?:\s+time)?|servings?|yields?|serves|course|cuisine|for\s+the\s+[a-z][a-z\s-]{1,30}|to\s+(?:serve|garnish|top|finish|make|assemble)|how\s+(?:to|i)\s+make(?:\s+(?:it|this|these|them))?)\s*(?::|$)/i;
+
+const NON_TITLE_BULLET_RE = /^[•·\-–—*◦▪✓✔□☐]\s+\S/;
+
+const NON_TITLE_TO_TASTE_RE = /\bto\s+taste\s*$/i;
+
+function isLikelyNonTitleLine(rawLine: string): boolean {
+  const trimmed = rawLine
+    .replace(/^["'“”‘’]+/, '')
+    .replace(/["'“”‘’]+$/, '')
+    .trim();
+  if (!trimmed) return true;
+  if (NON_TITLE_BULLET_RE.test(trimmed)) return true;
+  if (NON_TITLE_MEASURED_INGREDIENT_RE.test(trimmed)) return true;
+  if (NON_TITLE_SECTION_OR_META_RE.test(trimmed)) return true;
+  if (NON_TITLE_TO_TASTE_RE.test(trimmed)) return true;
+  if (/^#\S+(?:\s+#\S+)*$/.test(trimmed)) return true;
+  return false;
+}
+
 /**
  * Strip social-media wrapper prefixes (e.g. "Ben Chelin on Instagram:", "Video by user"),
  * call-to-action promo phrases (e.g. "Comment Recipe and I'll send you the recipe"),
@@ -216,7 +240,9 @@ export function cleanRecipeTitle(raw: string): string {
   if (!normalizedRaw) return '';
 
   // If a multi-line candidate starts with a pure CTA line followed by the real title
-  // (e.g. "Get the recipe in my bio\nPickle Dip"), recover the dish name from the next valid line.
+  // (e.g. "Get the recipe in my bio\nPickle Dip"), recover the dish name from the next line.
+  // Stop immediately if we hit an ingredient line, bullet list, or section header so we
+  // never promote something like "1 cup plain greek yogurt" to the title.
   const rawLines = normalizedRaw
     .split(/\n+/)
     .map((l) => l.trim())
@@ -225,6 +251,9 @@ export function cleanRecipeTitle(raw: string): string {
     const firstLineClean = cleanRecipeTitle(rawLines[0]);
     if (!firstLineClean) {
       for (let i = 1; i < rawLines.length; i += 1) {
+        if (isLikelyNonTitleLine(rawLines[i])) {
+          return '';
+        }
         const nextClean = cleanRecipeTitle(rawLines[i]);
         if (nextClean) return nextClean;
       }
@@ -269,6 +298,15 @@ export function cleanRecipeTitle(raw: string): string {
 
   // Preserve dish name when a leading CTA precedes a separator (e.g. "Get the recipe below: Pickle Dip")
   s = s.replace(LEADING_CTA_PREFIX_RE, '').trim();
+
+  // Reject ingredient lines (e.g. "1 cup plain greek yogurt"), section headers, and "to taste" lines
+  if (
+    NON_TITLE_MEASURED_INGREDIENT_RE.test(s) ||
+    NON_TITLE_SECTION_OR_META_RE.test(s) ||
+    NON_TITLE_TO_TASTE_RE.test(s)
+  ) {
+    return '';
+  }
 
   // Strip promo / call-to-action clauses (even when they make up the entire string)
   for (const re of TITLE_CTA_STRIP_RES) {
