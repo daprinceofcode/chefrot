@@ -129,21 +129,80 @@ export function captionLooksLikeRecipe(caption: string): boolean {
 }
 
 const GENERIC_NON_TITLE_RE =
-  /^(?:untitled(?:\s+reel)?(?:\s+recipe)?|recipe|full\s+recipe|the\s+recipe|easy\s+recipe|ingredients?|instructions?|directions?|method|steps?|caption|video|reel|post|instagram|tiktok|youtube|facebook|link\s+in\s+bio|see\s+(?:caption|below)|check\s+caption|check\s+bio|read\s+(?:caption|below)|recipe\s+(?:below|in\s+bio|in\s+caption))$/i;
+  /^(?:untitled(?:\s+reel)?(?:\s+recipe)?|recipe|full\s+recipe|the\s+recipe|easy\s+recipe|ingredients?|instructions?|directions?|method|steps?|caption|video|reel|post|instagram|tiktok|youtube|facebook|link\s+in\s+bio|see\s+(?:caption|below)|check\s+caption|check\s+bio|read\s+(?:caption|below)|recipe\s+(?:below|in\s+bio|in\s+caption)|get\s+(?:the\s+|this\s+|my\s+)?(?:full\s+)?recipe|grab\s+(?:the\s+|this\s+|my\s+)?(?:full\s+)?recipe)$/i;
+
+const NON_TITLE_SINGLE_WORDS = new Set([
+  'get',
+  'grab',
+  'check',
+  'click',
+  'tap',
+  'please',
+  'just',
+  'try',
+  'make',
+  'watch',
+  'follow',
+  'comment',
+  'drop',
+  'type',
+  'reply',
+  'save',
+  'share',
+  'tag',
+  'want',
+  'need',
+  'love',
+  'stop',
+  'wait',
+  'hey',
+  'guys',
+  'wow',
+  'omg',
+  'yum',
+  'yummy',
+  'pov',
+  'here',
+  'heres',
+  'this',
+  'that',
+  'the',
+  'how',
+  'let',
+  'lets',
+  'see',
+  'read',
+  'find',
+  'visit',
+  'head',
+  'link',
+  'bio',
+  'more',
+  'info',
+  'details',
+  'below',
+  'above',
+  'now',
+  'today',
+  'tonight',
+]);
+
+const LEADING_CTA_PREFIX_RE =
+  /^(?:(?:to\s+)?(?:get|grab|find|check\s+out|see|view|read)\s+(?:the\s+|this\s+|my\s+)?(?:full\s+)?recipe(?:\s+(?:is\s+)?(?:in\s+(?:my\s+)?bio|linked?(?:\s+(?:in|below))?|below|in\s+the\s+comments?|on\s+my\s+(?:website|blog|site|page)|at\s+(?:the\s+)?link))?|link\s+in\s+(?:my\s+)?bio|full\s+recipe)\s*[:|•·\-–—]+\s*/i;
 
 const TITLE_CTA_STRIP_RES: RegExp[] = [
-  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)(?:comment|drop|type|reply)\s+(?:["'“”‘’]?[a-z0-9_]+["'“”‘’]?\s+)?(?:below\s+)?(?:and\s+i['’]?ll|to\s+get|for\s+(?:the|a|my))\b.*$/i,
-  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)(?:comment|drop|type|reply)\s+["'“”‘’]?recipe["'“”‘’]?\b.*$/i,
-  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)i['’]?ll\s+(?:dm|send|message)\s+you\b.*$/i,
-  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)dm\s+me\b.*$/i,
-  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)(?:get\s+the\s+|the\s+)?(?:full\s+)?recipe\s+(?:is\s+)?(?:in\s+(?:my\s+)?bio|linked?\s+(?:in|below)|below|in\s+the\s+comments?)\b.*$/i,
-  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)link\s+in\s+(?:my\s+)?bio\b.*$/i,
-  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)follow\s+(?:me\s+)?for\s+more\b.*$/i,
-  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)save\s+this\b.*$/i,
-  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)tag\s+a\s+friend\b.*$/i,
-  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)share\s+this\b.*$/i,
-  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)like\s*(?:&|and)\s*(?:follow|save|subscribe)\b.*$/i,
-  /(?:\s*[.!?|•·\-–—,:]\s*|\s+)don['’]?t\s+forget\s+to\s+(?:follow|save|like|subscribe)\b.*$/i,
+  /(?:^|\s*[.!?|•·\-–—,:]\s*|\s+)(?:(?:please|just)\s+)?(?:comment|drop|type|reply)\s+(?:["'“”‘’]?[a-z0-9_]+["'“”‘’]?\s+)?(?:below\s+)?(?:and\s+i(?:['’]?ll|\s+will)|to\s+get|for\s+(?:the|a|my))\b.*$/i,
+  /(?:^|\s*[.!?|•·\-–—,:]\s*|\s+)(?:(?:please|just)\s+)?(?:comment|drop|type|reply)\s+["'“”‘’]?recipe["'“”‘’]?\b.*$/i,
+  /(?:^|\s*[.!?|•·\-–—,:]\s*|\s+)i['’]?ll\s+(?:dm|send|message)\s+you\b.*$/i,
+  /(?:^|\s*[.!?|•·\-–—,:]\s*|\s+)dm\s+me\b.*$/i,
+  /(?:^|\s*[.!?|•·\-–—,:]\s*|\s+)(?:(?:to\s+)?(?:get|grab|find|check\s+out|see|view|read)\s+)?(?:the\s+|this\s+|my\s+)?(?:full\s+)?recipe\s+(?:is\s+)?(?:in\s+(?:my\s+)?bio|linked?\s+(?:in|below)|below|in\s+the\s+comments?|on\s+my\s+(?:website|blog|site|page)|at\s+(?:the\s+)?link|by\s+commenting\b)\b.*$/i,
+  /(?:^|\s*[.!?|•·\-–—,:]\s*|\s+)(?:(?:click|tap|check(?:\s+out)?|visit|head\s+to|go\s+to)\s+(?:the\s+)?)?link\s+in\s+(?:my\s+)?bio\b.*$/i,
+  /(?:^|\s*[.!?|•·\-–—,:]\s*|\s+)follow\s+(?:me\s+)?for\s+more\b.*$/i,
+  /(?:^|\s*[.!?|•·\-–—,:]\s*|\s+)save\s+this\b.*$/i,
+  /(?:^|\s*[.!?|•·\-–—,:]\s*|\s+)tag\s+a\s+friend\b.*$/i,
+  /(?:^|\s*[.!?|•·\-–—,:]\s*|\s+)share\s+this\b.*$/i,
+  /(?:^|\s*[.!?|•·\-–—,:]\s*|\s+)like\s*(?:&|and)\s*(?:follow|save|subscribe)\b.*$/i,
+  /(?:^|\s*[.!?|•·\-–—,:]\s*|\s+)don['’]?t\s+forget\s+to\s+(?:follow|save|like|subscribe)\b.*$/i,
 ];
 
 /**
@@ -153,11 +212,27 @@ const TITLE_CTA_STRIP_RES: RegExp[] = [
  * Returns '' when nothing meaningful remains so callers fall back to a cleaner source.
  */
 export function cleanRecipeTitle(raw: string): string {
-  let s = (raw || '')
-    .replace(/\r\n/g, ' ')
-    .replace(/[\r\n]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const normalizedRaw = (raw || '').replace(/\r\n/g, '\n').trim();
+  if (!normalizedRaw) return '';
+
+  // If a multi-line candidate starts with a pure CTA line followed by the real title
+  // (e.g. "Get the recipe in my bio\nPickle Dip"), recover the dish name from the next valid line.
+  const rawLines = normalizedRaw
+    .split(/\n+/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (rawLines.length > 1) {
+    const firstLineClean = cleanRecipeTitle(rawLines[0]);
+    if (!firstLineClean) {
+      for (let i = 1; i < rawLines.length; i += 1) {
+        const nextClean = cleanRecipeTitle(rawLines[i]);
+        if (nextClean) return nextClean;
+      }
+      return '';
+    }
+  }
+
+  let s = normalizedRaw.replace(/\n+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!s) return '';
 
   // Reject pure social-platform / uploader metadata titles outright
@@ -192,15 +267,18 @@ export function cleanRecipeTitle(raw: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 
+  // Preserve dish name when a leading CTA precedes a separator (e.g. "Get the recipe below: Pickle Dip")
+  s = s.replace(LEADING_CTA_PREFIX_RE, '').trim();
+
   // Strip promo / call-to-action clauses (even when they make up the entire string)
   for (const re of TITLE_CTA_STRIP_RES) {
     s = s.replace(re, '').trim();
   }
   if (
-    /^(?:comment|drop|type|reply|dm\s+me|follow\s+(?:me|for)|save\s+this|tag\s+a|link\s+in\s+bio|full\s+recipe|grab\s+the\s+recipe|check\s+out\s+my|try\s+this\s+viral|don['’]?t\s+forget\s+to)\b/i.test(
+    /^(?:(?:to\s+)?(?:get|grab|find|check\s+out|see|view|read)\s+(?:the\s+|this\s+|my\s+)?(?:full\s+)?recipe|comment|drop|type|reply|dm\s+me|follow\s+(?:me|for)|save\s+this|tag\s+a|link\s+in\s+bio|full\s+recipe|check\s+out\s+my|try\s+this\s+viral|don['’]?t\s+forget\s+to)\b/i.test(
       s
     ) &&
-    /(?:recipe|bio|link|comment|dm|send|message|follow|save|tag|profile)/i.test(s)
+    /(?:recipe|bio|link|comment|dm|send|message|follow|save|tag|profile|blog|website|below)/i.test(s)
   ) {
     return '';
   }
@@ -223,7 +301,13 @@ export function cleanRecipeTitle(raw: string): string {
     }
   }
 
-  if (s.length < 3 || !/[a-zA-Z]{3,}/.test(s) || GENERIC_NON_TITLE_RE.test(s)) {
+  const singleWordKey = s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (
+    s.length < 3 ||
+    !/[a-zA-Z]{3,}/.test(s) ||
+    GENERIC_NON_TITLE_RE.test(s) ||
+    (!/\s/.test(s) && NON_TITLE_SINGLE_WORDS.has(singleWordKey))
+  ) {
     return '';
   }
 

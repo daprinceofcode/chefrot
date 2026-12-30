@@ -55,8 +55,10 @@ import {
   type UnitSystem,
 } from './types';
 import {
+  convertBetweenCompatibleUnits,
   makeId,
   normalizeGroceryKey,
+  normalizeGroceryUnit,
   recipeToDraft,
 } from './utils/recipeEngine';
 import { parseBrowserRecipePayload } from './utils/browserRecipeImport';
@@ -905,16 +907,24 @@ export default function App() {
     for (const { recipe, scale } of itemsToMerge) {
       for (const ing of recipe.ingredients) {
         if (!ing.item.trim()) continue;
-        const unit = (ing.unit || '').trim();
+        const unit = normalizeGroceryUnit(ing.unit || '');
         const key = normalizeGroceryKey(ing.item, unit);
         const scaledAmt = ing.amount ? Math.round(ing.amount * scale * 100) / 100 : undefined;
         const prev = existingByKey.get(key);
 
         if (prev) {
-          const nextAmount =
-            scaledAmt !== undefined
-              ? Math.round(((prev.amount || 0) + scaledAmt) * 100) / 100
-              : prev.amount;
+          let nextAmount = prev.amount;
+          let nextUnit = prev.unit || '';
+          if (scaledAmt !== undefined) {
+            if (prev.amount !== undefined && prev.amount !== null) {
+              const converted = convertBetweenCompatibleUnits(scaledAmt, unit, prev.unit || '');
+              const toAdd = converted !== null ? converted : scaledAmt;
+              nextAmount = Math.round((prev.amount + toAdd) * 100) / 100;
+            } else {
+              nextAmount = scaledAmt;
+              nextUnit = unit;
+            }
+          }
           const nextIds = prev.sourceRecipeIds.includes(recipe.id)
             ? prev.sourceRecipeIds
             : [...prev.sourceRecipeIds, recipe.id].slice(0, 30);
@@ -925,6 +935,7 @@ export default function App() {
           const updated: GroceryItem = {
             ...prev,
             amount: nextAmount,
+            unit: nextUnit,
             checked: false,
             sourceRecipeIds: nextIds,
             sourceRecipeTitles: nextTitles,
@@ -936,7 +947,7 @@ export default function App() {
             cleanObject({
               name: prev.name,
               amount: nextAmount,
-              unit: prev.unit,
+              unit: nextUnit || undefined,
               aisle: prev.aisle,
               checked: false,
               sourceRecipeIds: nextIds,
@@ -1430,6 +1441,8 @@ export default function App() {
         ) : tab === 'groceries' ? (
           <GroceriesView
             items={groceryItems}
+            unitSystem={unitSystem}
+            onChangeUnitSystem={handleUnitChange}
             onToggleItem={handleToggleGrocery}
             onAddCustomItem={handleAddCustomGrocery}
             onDeleteItem={handleDeleteGrocery}

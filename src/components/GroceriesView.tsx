@@ -1,17 +1,37 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Plus, ShoppingBasket, Trash2 } from 'lucide-react';
-import type { Aisle, GroceryItem } from '../types';
+import type { Aisle, GroceryItem, UnitSystem } from '../types';
 import { AISLES } from '../types';
-import { classifyAisle, formatQuantity, getIngredientEmoji } from '../utils/recipeEngine';
+import {
+  classifyAisle,
+  convertBetweenCompatibleUnits,
+  convertIngredientDisplay,
+  getIngredientEmoji,
+  normalizeGroceryKey,
+} from '../utils/recipeEngine';
 import { WavyDivider } from './Doodles';
 
 interface GroceriesViewProps {
   items: GroceryItem[];
+  unitSystem: UnitSystem;
+  onChangeUnitSystem: (u: UnitSystem) => void;
   onToggleItem: (item: GroceryItem) => Promise<void>;
   onAddCustomItem: (name: string, aisle: Aisle) => Promise<void>;
   onDeleteItem: (item: GroceryItem) => Promise<void>;
   onClearChecked: () => Promise<void>;
   onClearAll: () => Promise<void>;
+}
+
+interface DisplayGroceryGroup {
+  key: string;
+  primary: GroceryItem;
+  members: GroceryItem[];
+  aisle: Aisle;
+  name: string;
+  amount: number | undefined;
+  unit: string;
+  checked: boolean;
+  sourceRecipeTitles: string[];
 }
 
 const AISLE_ACCENT: Record<Aisle, string> = {
@@ -26,6 +46,8 @@ const AISLE_ACCENT: Record<Aisle, string> = {
 
 export const GroceriesView: React.FC<GroceriesViewProps> = ({
   items,
+  unitSystem,
+  onChangeUnitSystem,
   onToggleItem,
   onAddCustomItem,
   onDeleteItem,
@@ -49,18 +71,75 @@ export const GroceriesView: React.FC<GroceriesViewProps> = ({
     }
   };
 
+  // Group duplicate synonyms (even ones already saved in Firestore) & combine compatible units
   const grouped = useMemo(() => {
-    const map = new Map<Aisle, GroceryItem[]>();
-    for (const aisle of AISLES) map.set(aisle, []);
+    const mergedByKey = new Map<string, DisplayGroceryGroup>();
+
     for (const item of items) {
-      const list = map.get(item.aisle) || map.get('Other')!;
-      list.push(item);
+      const key = normalizeGroceryKey(item.name, item.unit || '');
+      const existing = mergedByKey.get(key);
+      if (!existing) {
+        mergedByKey.set(key, {
+          key,
+          primary: item,
+          members: [item],
+          aisle: item.aisle,
+          name: item.name,
+          amount: item.amount,
+          unit: item.unit || '',
+          checked: item.checked,
+          sourceRecipeTitles: [...item.sourceRecipeTitles],
+        });
+      } else {
+        existing.members.push(item);
+        existing.checked = existing.checked && item.checked;
+        for (const t of item.sourceRecipeTitles) {
+          if (!existing.sourceRecipeTitles.includes(t)) {
+            existing.sourceRecipeTitles.push(t);
+          }
+        }
+        if (item.amount !== undefined && item.amount !== null) {
+          if (existing.amount !== undefined && existing.amount !== null) {
+            const converted = convertBetweenCompatibleUnits(item.amount, item.unit || '', existing.unit);
+            const toAdd = converted !== null ? converted : item.amount;
+            existing.amount = Math.round((existing.amount + toAdd) * 100) / 100;
+          } else {
+            existing.amount = item.amount;
+            existing.unit = item.unit || '';
+          }
+        }
+      }
+    }
+
+    const map = new Map<Aisle, DisplayGroceryGroup[]>();
+    for (const aisle of AISLES) map.set(aisle, []);
+    for (const group of mergedByKey.values()) {
+      const list = map.get(group.aisle) || map.get('Other')!;
+      list.push(group);
     }
     return AISLES.map((aisle) => ({
       aisle,
-      items: (map.get(aisle) || []).sort((a, b) => Number(a.checked) - Number(b.checked) || a.name.localeCompare(b.name)),
+      items: (map.get(aisle) || []).sort(
+        (a, b) => Number(a.checked) - Number(b.checked) || a.name.localeCompare(b.name)
+      ),
     })).filter((g) => g.items.length > 0);
   }, [items]);
+
+  const totalDisplayed = grouped.reduce((sum, g) => sum + g.items.length, 0);
+  const displayedChecked = grouped.reduce(
+    (sum, g) => sum + g.items.filter((i) => i.checked).length,
+    0
+  );
+
+  const handleToggleGroup = async (group: DisplayGroceryGroup) => {
+    const targetChecked = !group.checked;
+    const toUpdate = group.members.filter((m) => m.checked !== targetChecked);
+    await Promise.all(toUpdate.map((m) => onToggleItem(m)));
+  };
+
+  const handleDeleteGroup = async (group: DisplayGroceryGroup) => {
+    await Promise.all(group.members.map((m) => onDeleteItem(m)));
+  };
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,52 +160,76 @@ export const GroceriesView: React.FC<GroceriesViewProps> = ({
         <div>
           <h1 className="text-3xl sm:text-4xl font-semibold text-ink">Groceries</h1>
           <p className="text-sm text-walnut mt-1 tabular-nums">
-            {items.length === 0
+            {totalDisplayed === 0
               ? 'Ingredients from your recipes and meal plan merge automatically by aisle.'
-              : `${checkedCount} of ${items.length} checked off`}
+              : `${displayedChecked} of ${totalDisplayed} checked off`}
           </p>
         </div>
 
-        {items.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            {checkedCount > 0 && !confirmClearAll && (
-              <button
-                onClick={onClearChecked}
-                className="sketch-btn-secondary px-4 py-2 rounded-xl text-xs font-semibold min-h-[42px] inline-flex items-center gap-1.5"
-              >
-                <Trash2 className="w-3.5 h-3.5 text-terracotta" />
-                Clear checked ({checkedCount})
-              </button>
-            )}
-            {confirmClearAll ? (
-              <>
-                <button
-                  onClick={handleConfirmClearAll}
-                  disabled={clearingAll}
-                  className="sketch-btn-primary px-4 py-2 rounded-xl text-xs font-semibold min-h-[42px] inline-flex items-center gap-1.5 disabled:opacity-60"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  {clearingAll ? 'Removing…' : `Confirm remove all (${items.length})`}
-                </button>
-                <button
-                  onClick={() => setConfirmClearAll(false)}
-                  disabled={clearingAll}
-                  className="sketch-btn-secondary px-3 py-2 rounded-xl text-xs font-semibold min-h-[42px]"
-                >
-                  Cancel
-                </button>
-              </>
-            ) : (
-              <button
-                onClick={() => setConfirmClearAll(true)}
-                className="sketch-btn-secondary px-4 py-2 rounded-xl text-xs font-semibold min-h-[42px] inline-flex items-center gap-1.5 text-terracotta"
-              >
-                <Trash2 className="w-3.5 h-3.5 text-terracotta" />
-                Remove all
-              </button>
-            )}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* US / Metric toggle */}
+          <div className="inline-flex rounded-xl p-1 bg-linen border border-parchment min-h-[42px] items-center">
+            <button
+              type="button"
+              onClick={() => onChangeUnitSystem('us')}
+              className={`px-3 py-1 text-xs font-semibold rounded-lg min-h-[32px] transition-colors ${
+                unitSystem === 'us' ? 'bg-cream text-ink shadow-sm' : 'text-walnut'
+              }`}
+            >
+              US
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeUnitSystem('metric')}
+              className={`px-3 py-1 text-xs font-semibold rounded-lg min-h-[32px] transition-colors ${
+                unitSystem === 'metric' ? 'bg-cream text-ink shadow-sm' : 'text-walnut'
+              }`}
+            >
+              Metric
+            </button>
           </div>
-        )}
+
+          {items.length > 0 && (
+            <>
+              {checkedCount > 0 && !confirmClearAll && (
+                <button
+                  onClick={onClearChecked}
+                  className="sketch-btn-secondary px-4 py-2 rounded-xl text-xs font-semibold min-h-[42px] inline-flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-terracotta" />
+                  Clear checked ({checkedCount})
+                </button>
+              )}
+              {confirmClearAll ? (
+                <>
+                  <button
+                    onClick={handleConfirmClearAll}
+                    disabled={clearingAll}
+                    className="sketch-btn-primary px-4 py-2 rounded-xl text-xs font-semibold min-h-[42px] inline-flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    {clearingAll ? 'Removing…' : `Confirm remove all (${items.length})`}
+                  </button>
+                  <button
+                    onClick={() => setConfirmClearAll(false)}
+                    disabled={clearingAll}
+                    className="sketch-btn-secondary px-3 py-2 rounded-xl text-xs font-semibold min-h-[42px]"
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  onClick={() => setConfirmClearAll(true)}
+                  className="sketch-btn-secondary px-4 py-2 rounded-xl text-xs font-semibold min-h-[42px] inline-flex items-center gap-1.5 text-terracotta"
+                >
+                  <Trash2 className="w-3.5 h-3.5 text-terracotta" />
+                  Remove all
+                </button>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       {/* Quick add bar */}
@@ -159,21 +262,25 @@ export const GroceriesView: React.FC<GroceriesViewProps> = ({
         </div>
       ) : (
         <div className="space-y-7">
-          {grouped.map((group) => (
-            <section key={group.aisle}>
-              <h2 className={`text-lg font-semibold mb-2 ${AISLE_ACCENT[group.aisle]}`}>
-                {group.aisle}
+          {grouped.map((aisleGroup) => (
+            <section key={aisleGroup.aisle}>
+              <h2 className={`text-lg font-semibold mb-2 ${AISLE_ACCENT[aisleGroup.aisle]}`}>
+                {aisleGroup.aisle}
                 <span className="text-xs font-sans font-normal text-walnut ml-2 tabular-nums">
-                  {group.items.length}
+                  {aisleGroup.items.length}
                 </span>
               </h2>
               <ul className="divide-y divide-parchment/70 sketch-card rounded-2xl overflow-hidden px-4">
-                {group.items.map((item) => {
-                  const qty = item.amount ? formatQuantity(item.amount) : '';
+                {aisleGroup.items.map((item) => {
+                  const display = convertIngredientDisplay(
+                    { amount: item.amount ?? null, unit: item.unit },
+                    1,
+                    unitSystem
+                  );
                   return (
-                    <li key={item.id} className="flex items-center gap-2 py-1">
+                    <li key={item.key} className="flex items-center gap-2 py-1">
                       <button
-                        onClick={() => onToggleItem(item)}
+                        onClick={() => void handleToggleGroup(item)}
                         className="flex-1 flex items-center gap-3 text-left py-2.5 min-h-[48px]"
                       >
                         <span
@@ -194,8 +301,12 @@ export const GroceriesView: React.FC<GroceriesViewProps> = ({
                             <span aria-hidden="true" className="mr-2 select-none">
                               {getIngredientEmoji(item.name, item.aisle)}
                             </span>
-                            {qty && <strong className="font-semibold tabular-nums">{qty} </strong>}
-                            {item.unit && <span>{item.unit} </span>}
+                            {display.amountText && (
+                              <strong className="font-semibold tabular-nums">
+                                {display.amountText}{' '}
+                              </strong>
+                            )}
+                            {display.unitText && <span>{display.unitText} </span>}
                             <span>{item.name}</span>
                           </p>
                           {item.sourceRecipeTitles.length > 0 && (
@@ -207,7 +318,7 @@ export const GroceriesView: React.FC<GroceriesViewProps> = ({
                       </button>
                       <button
                         aria-label={`Remove ${item.name}`}
-                        onClick={() => onDeleteItem(item)}
+                        onClick={() => void handleDeleteGroup(item)}
                         className="min-w-[40px] min-h-[40px] flex items-center justify-center text-walnut/60 hover:text-terracotta"
                       >
                         <Trash2 className="w-4 h-4" />

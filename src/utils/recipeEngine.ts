@@ -813,7 +813,7 @@ export function parseCaptionToRecipe(
   const stepHeaderRegex = CAPTION_STEP_HEADER_RE;
   const noteHeaderRegex = /^(?:notes?|tips?|chef'?s note|serve with|storage)\s*:?\s*$/i;
   const ignoreSectionHeaderRegex = /^(?:equipment|tools|utensils|nutrition(?:\s+(?:facts?|info(?:rmation)?))?|keywords?|course|cuisine|author|video|did you make this\??)\s*:?\s*$/i;
-  const ignorePromoRegex = /^(?:save this|follow (?:me|for)|comment ["']?recipe|link in bio|drop a |like &|share this|tag a friend|tried this recipe\??|mention @)/i;
+  const ignorePromoRegex = /^(?:save this|follow (?:me|for)|comment ["']?recipe|link in bio|drop a |like &|share this|tag a friend|tried this recipe\??|mention @|(?:get|grab|find|check out) (?:the |this |my )?(?:full )?recipe\b)/i;
 
   const ingLines: string[] = [];
   const stepLines: string[] = [];
@@ -1646,7 +1646,7 @@ export function mergeRecipeSources(input: {
   );
 
   const ignorePromoRegex =
-    /^(?:save this|follow (?:me|for)|comment ["']?recipe|link in bio|drop a |like &|share this|tag a friend|tried this recipe\??|mention @)/i;
+    /^(?:save this|follow (?:me|for)|comment ["']?recipe|link in bio|drop a |like &|share this|tag a friend|tried this recipe\??|mention @|(?:get|grab|find|check out) (?:the |this |my )?(?:full )?recipe\b)/i;
   const ingHeaderRegex = CAPTION_ING_HEADER_RE;
   const stepHeaderRegex = CAPTION_STEP_HEADER_RE;
 
@@ -1757,8 +1757,11 @@ export function mergeRecipeSources(input: {
         alphaWords.every((w) => w.length >= 2) &&
         !/[.!?,]$/.test(line)
       ) {
-        ocrTitleCandidate = line;
-        continue;
+        const cleanedOcrTitle = cleanRecipeTitle(line);
+        if (cleanedOcrTitle && !isNonIngredientMetaLine(cleanedOcrTitle) && !looksLikeMeasuredIngredient(cleanedOcrTitle)) {
+          ocrTitleCandidate = cleanedOcrTitle;
+          continue;
+        }
       }
 
       if (line.length >= 18 && alphaWords.length >= 4) {
@@ -2031,19 +2034,19 @@ export function formatQuantity(val: number | null | undefined): string {
 }
 
 export function convertIngredientDisplay(
-  ing: Ingredient,
+  ing: Pick<Ingredient, 'amount' | 'unit'>,
   scale: number,
   system: UnitSystem
 ): { amountText: string; unitText: string; rawAmount: number | null; rawUnit: string } {
-  if (ing.amount === null || ing.amount === undefined) {
+  if (ing.amount === null || ing.amount === undefined || !Number.isFinite(ing.amount)) {
     return { amountText: '', unitText: ing.unit || '', rawAmount: null, rawUnit: ing.unit || '' };
   }
 
   let amount = ing.amount * scale;
-  let unit = (ing.unit || '').toLowerCase().trim();
+  let unit = normalizeGroceryUnit(ing.unit || '');
 
   if (system === 'metric') {
-    if (unit === 'cup' || unit === 'cups') {
+    if (unit === 'cup') {
       amount = Math.round((amount * 240) / 5) * 5;
       unit = 'ml';
     } else if (unit === 'tbsp') {
@@ -2052,18 +2055,42 @@ export function convertIngredientDisplay(
     } else if (unit === 'tsp') {
       amount = Math.round(amount * 5 * 2) / 2;
       unit = 'ml';
+    } else if (unit === 'fl oz') {
+      amount = Math.round(amount * 30);
+      unit = 'ml';
     } else if (unit === 'oz') {
       amount = Math.round((amount * 28.35) / 5) * 5;
       unit = 'g';
     } else if (unit === 'lb') {
       amount = Math.round((amount * 453.6) / 10) * 10;
       unit = 'g';
-    } else if (unit === 'fl oz') {
-      amount = Math.round(amount * 30);
+    } else if (unit === 'kg' && amount < 1) {
+      amount = Math.round((amount * 1000) / 5) * 5;
+      unit = 'g';
+    } else if (unit === 'l' && amount < 1) {
+      amount = Math.round((amount * 1000) / 5) * 5;
       unit = 'ml';
+    }
+
+    if (unit === 'g' && amount >= 1000) {
+      amount = Math.round((amount / 1000) * 100) / 100;
+      unit = 'kg';
+    } else if (unit === 'ml' && amount >= 1000) {
+      amount = Math.round((amount / 1000) * 100) / 100;
+      unit = 'L';
+    } else if (unit === 'l') {
+      unit = 'L';
     }
   } else {
     // Convert metric -> US
+    if (unit === 'l') {
+      amount = amount * 1000;
+      unit = 'ml';
+    } else if (unit === 'kg') {
+      amount = amount * 1000;
+      unit = 'g';
+    }
+
     if (unit === 'ml') {
       if (amount >= 60) {
         amount = amount / 240;
@@ -2083,11 +2110,18 @@ export function convertIngredientDisplay(
         amount = Math.round((amount / 28.35) * 4) / 4;
         unit = 'oz';
       }
+    } else if (unit === 'cup' && amount > 1.05) {
+      unit = 'cups';
     }
   }
 
+  const amountText =
+    unit === 'kg' || unit === 'L'
+      ? String(Math.round(amount * 10) / 10)
+      : formatQuantity(amount);
+
   return {
-    amountText: formatQuantity(amount),
+    amountText,
     unitText: unit,
     rawAmount: amount,
     rawUnit: unit,
@@ -2119,22 +2153,228 @@ export function formatTimerSeconds(totalSec: number): string {
   return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${mins}:${pad(secs)}`;
 }
 
-// Normalize grocery item key for smart merging
-export function normalizeGroceryKey(name: string, unit: string): string {
-  const cleanName = name
+// Normalize unit aliases so equivalent units share one canonical token
+export function normalizeGroceryUnit(rawUnit: string): string {
+  const u = (rawUnit || '').toLowerCase().replace(/\./g, '').trim();
+  const map: Record<string, string> = {
+    gram: 'g',
+    grams: 'g',
+    gm: 'g',
+    gms: 'g',
+    kilogram: 'kg',
+    kilograms: 'kg',
+    kilo: 'kg',
+    kilos: 'kg',
+    milliliter: 'ml',
+    milliliters: 'ml',
+    millilitre: 'ml',
+    millilitres: 'ml',
+    liter: 'l',
+    liters: 'l',
+    litre: 'l',
+    litres: 'l',
+    tablespoon: 'tbsp',
+    tablespoons: 'tbsp',
+    tbs: 'tbsp',
+    teaspoon: 'tsp',
+    teaspoons: 'tsp',
+    cup: 'cup',
+    cups: 'cup',
+    c: 'cup',
+    ounce: 'oz',
+    ounces: 'oz',
+    'fl oz': 'fl oz',
+    floz: 'fl oz',
+    pound: 'lb',
+    pounds: 'lb',
+    lbs: 'lb',
+    clove: 'clove',
+    cloves: 'clove',
+    slice: 'slice',
+    slices: 'slice',
+    sprig: 'sprig',
+    sprigs: 'sprig',
+    stalk: 'stalk',
+    stalks: 'stalk',
+    bunch: 'bunch',
+    bunches: 'bunch',
+    can: 'can',
+    cans: 'can',
+    jar: 'jar',
+    jars: 'jar',
+    pinch: 'pinch',
+    pinches: 'pinch',
+    dash: 'dash',
+    dashes: 'dash',
+    stick: 'stick',
+    sticks: 'stick',
+    handful: 'handful',
+    handfuls: 'handful',
+    medium: '',
+    large: '',
+    small: '',
+    whole: '',
+    each: '',
+    piece: '',
+    pieces: '',
+  };
+  return Object.prototype.hasOwnProperty.call(map, u) ? map[u] : u.replace(/s$/, '');
+}
+
+const WEIGHT_TO_G: Record<string, number> = {
+  g: 1,
+  kg: 1000,
+  oz: 28.3495,
+  lb: 453.592,
+};
+
+const VOLUME_TO_ML: Record<string, number> = {
+  ml: 1,
+  l: 1000,
+  tsp: 5,
+  tbsp: 15,
+  'fl oz': 29.5735,
+  cup: 240,
+};
+
+export function getUnitFamily(rawUnit: string): string {
+  const u = normalizeGroceryUnit(rawUnit);
+  if (WEIGHT_TO_G[u] !== undefined) return 'weight';
+  if (VOLUME_TO_ML[u] !== undefined) return 'volume';
+  return u;
+}
+
+/**
+ * Convert a quantity from one compatible unit to another (e.g. kg -> g, ml -> tbsp).
+ * Returns null if units are from different families (e.g. weight vs count).
+ */
+export function convertBetweenCompatibleUnits(
+  amount: number,
+  fromRawUnit: string,
+  toRawUnit: string
+): number | null {
+  const from = normalizeGroceryUnit(fromRawUnit);
+  const to = normalizeGroceryUnit(toRawUnit);
+  if (from === to) return amount;
+  if (WEIGHT_TO_G[from] !== undefined && WEIGHT_TO_G[to] !== undefined) {
+    return (amount * WEIGHT_TO_G[from]) / WEIGHT_TO_G[to];
+  }
+  if (VOLUME_TO_ML[from] !== undefined && VOLUME_TO_ML[to] !== undefined) {
+    return (amount * VOLUME_TO_ML[from]) / VOLUME_TO_ML[to];
+  }
+  return null;
+}
+
+// Regional & spelling synonym canonicalizer so duplicates merge cleanly into one grocery row
+export function canonicalizeIngredientName(rawName: string): string {
+  let s = (rawName || '')
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, '')
-    .trim()
-    .replace(/\b(tomatoes)\b/, 'tomato')
-    .replace(/\b(cloves)\b/, 'clove')
-    .replace(/\b(lemons)\b/, 'lemon')
-    .replace(/\b(onions)\b/, 'onion')
-    .replace(/\b(eggs)\b/, 'egg')
-    .replace(/\b(scallions)\b/, 'scallion')
-    .replace(/\b(shallots)\b/, 'shallot')
-    .replace(/s$/, (m, offset, str) => (str.length > 4 && !str.endsWith('ss') ? '' : m));
-  const cleanUnit = unit.toLowerCase().replace(/s$/, '');
-  return `${cleanName}__${cleanUnit}`;
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .replace(/-/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Strip common size / freshness / trivial modifiers that shouldn't split identical grocery items
+  s = s
+    .replace(/\b(?:small|medium|large|jumbo|fresh|whole|ripe|organic|raw|plain)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Singularize common plurals before synonym replacement
+  const words = s.split(' ').filter(Boolean).map((w) => {
+    if (w === 'tomatoes') return 'tomato';
+    if (w === 'potatoes') return 'potato';
+    if (w === 'chillies' || w === 'chilies' || w === 'chiles' || w === 'chilli' || w === 'chile') return 'chili';
+    if (w === 'cloves') return 'clove';
+    if (w === 'leaves') return 'leaf';
+    if (w === 'berries') return 'berry';
+    if (w === 'blueberries') return 'blueberry';
+    if (w === 'strawberries') return 'strawberry';
+    if (w === 'raspberries') return 'raspberry';
+    if (w === 'blackberries') return 'blackberry';
+    if (w === 'courgettes') return 'courgette';
+    if (w === 'zucchinis' || w === 'zuchinni' || w === 'zuchinis' || w === 'zuchini' || w === 'zuccini' || w === 'zucini') return 'zucchini';
+    if (w === 'capsicums') return 'capsicum';
+    if (w === 'aubergines') return 'aubergine';
+    if (w === 'scallions') return 'scallion';
+    if (w === 'shallots') return 'shallot';
+    if (w === 'onions') return 'onion';
+    if (w === 'lemons') return 'lemon';
+    if (w === 'limes') return 'lime';
+    if (w === 'eggs') return 'egg';
+    if (w === 'carrots') return 'carrot';
+    if (w === 'cucumbers') return 'cucumber';
+    if (w === 'mushrooms') return 'mushroom';
+    if (w === 'olives') return 'olive';
+    if (w === 'prawns') return 'prawn';
+    if (w === 'chickpeas') return 'chickpea';
+    if (w === 'lentils') return 'lentil';
+    if (w === 'breadcrumbs' || w === 'panko') return 'breadcrumb';
+    if (w.length > 4 && w.endsWith('s') && !w.endsWith('ss') && !w.endsWith('us')) {
+      return w.slice(0, -1);
+    }
+    return w;
+  });
+  s = words.join(' ').trim();
+
+  // Multi-word and single-word regional/spelling synonyms
+  s = s
+    .replace(/\bcourgette\b/g, 'zucchini')
+    .replace(/\baubergine\b/g, 'eggplant')
+    .replace(/\b(?:spring onion|green onion)\b/g, 'scallion')
+    .replace(/\brocket\b/g, 'arugula')
+    .replace(/\byoghurt\b/g, 'yogurt')
+    .replace(/\bprawn\b/g, 'shrimp')
+    .replace(/\b(?:beef mince|minced beef)\b/g, 'ground beef')
+    .replace(/\b(?:chicken mince|minced chicken)\b/g, 'ground chicken')
+    .replace(/\b(?:pork mince|minced pork)\b/g, 'ground pork')
+    .replace(/\b(?:turkey mince|minced turkey)\b/g, 'ground turkey')
+    .replace(/\b(?:lamb mince|minced lamb)\b/g, 'ground lamb')
+    .replace(/\b(?:cornflour|corn starch)\b/g, 'cornstarch')
+    .replace(/\b(?:bicarbonate of soda|bicarb soda|bicarb)\b/g, 'baking soda')
+    .replace(/\b(?:double cream|heavy whipping cream|whipping cream)\b/g, 'heavy cream')
+    .replace(/\b(?:single cream|pouring cream)\b/g, 'light cream')
+    .replace(/\b(?:caster sugar|superfine sugar|granulated sugar|white sugar)\b/g, 'sugar')
+    .replace(/\b(?:icing sugar|confectioners sugar)\b/g, 'powdered sugar')
+    .replace(/\b(?:all purpose flour|ap flour|plain flour)\b/g, 'all purpose flour')
+    .replace(/\b(?:self raising flour|self rising flour)\b/g, 'self rising flour')
+    .replace(/\brapeseed oil\b/g, 'canola oil')
+    .replace(/\b(?:extra virgin olive oil|evoo)\b/g, 'olive oil')
+    .replace(/\bgarbanzo bean\b/g, 'chickpea')
+    .replace(/\bcos lettuce\b/g, 'romaine lettuce')
+    .replace(/\bmangetout\b/g, 'snow pea')
+    .replace(/\bpak choi\b/g, 'bok choy')
+    .replace(/\bswede\b/g, 'rutabaga')
+    .replace(/\bbread crumb\b/g, 'breadcrumb')
+    .replace(/\bgarlic clove\b/g, 'garlic')
+    .replace(/\bclove of garlic\b/g, 'garlic')
+    .replace(/\bclove garlic\b/g, 'garlic');
+
+  // Fresh coriander / coriander leaf -> cilantro (leave ground coriander / coriander seed untouched)
+  if (!/\b(?:ground|seed|powder|dried)\b/.test(s)) {
+    s = s.replace(/\bcoriander(?:\s+leaf)?\b/g, 'cilantro');
+  }
+
+  // Capsicums / sweet peppers / bare "pepper" -> bell pepper (never touch black/white/chili/cayenne/flake peppercorns!)
+  const isNonBellPepper =
+    /\b(?:black|white|pink|sichuan|szechuan|cracked|ground|lemon|cayenne|chili|jalapeno|serrano|habanero|ghost|poblano|chipotle|flake|peppercorn|corn)\b/.test(s);
+  s = s.replace(/\b(?:capsicum|sweet pepper)\b/g, 'bell pepper');
+  if (!isNonBellPepper) {
+    s = s.replace(/\b(?:(red|yellow|orange|green)\s+)?pepper\b/g, (_, color) =>
+      color ? `${color} bell pepper` : 'bell pepper'
+    );
+  }
+  s = s.replace(/\bbell\s+bell\s+pepper\b/g, 'bell pepper');
+
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+// Normalize grocery item key for smart merging (groups synonyms + compatible unit families)
+export function normalizeGroceryKey(name: string, unit: string): string {
+  const cleanName = canonicalizeIngredientName(name);
+  const unitFamily = getUnitFamily(unit);
+  return `${cleanName}__${unitFamily}`;
 }
 
 export function recipeToDraft(recipe: Recipe): RecipeDraft {
