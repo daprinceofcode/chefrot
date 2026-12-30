@@ -188,7 +188,7 @@ const NON_TITLE_SINGLE_WORDS = new Set([
 ]);
 
 const LEADING_CTA_PREFIX_RE =
-  /^(?:(?:to\s+)?(?:get|grab|find|check\s+out|see|view|read)\s+(?:the\s+|this\s+|my\s+)?(?:full\s+)?recipe(?:\s+(?:is\s+)?(?:in\s+(?:my\s+)?bio|linked?(?:\s+(?:in|below))?|below|in\s+the\s+comments?|on\s+my\s+(?:website|blog|site|page)|at\s+(?:the\s+)?link))?|link\s+in\s+(?:my\s+)?bio|full\s+recipe)\s*[:|•·\-–—]+\s*/i;
+  /^(?:(?:to\s+)?(?:get|grab|find|check\s+out|see|view|read)\s+(?:the\s+|this\s+|my\s+)?(?:full\s+)?recipe(?:\s+(?:is\s+)?(?:in\s+(?:my\s+)?bio|linked?(?:\s+(?:in|below))?|below|in\s+the\s+comments?|on\s+my\s+(?:website|blog|site|page)|at\s+(?:the\s+)?link))?|link\s+in\s+(?:my\s+)?bio|full\s+recipe)\s*[:|•·\-–—!.]+\s*/i;
 
 const TITLE_CTA_STRIP_RES: RegExp[] = [
   /(?:^|\s*[.!?|•·\-–—,:]\s*|\s+)(?:(?:please|just)\s+)?(?:comment|drop|type|reply)\s+(?:["'“”‘’]?[a-z0-9_]+["'“”‘’]?\s+)?(?:below\s+)?(?:and\s+i(?:['’]?ll|\s+will)|to\s+get|for\s+(?:the|a|my))\b.*$/i,
@@ -324,7 +324,7 @@ export function cleanRecipeTitle(raw: string): string {
   // Strip leftover quotes, colons, dashes, and stray punctuation around edges
   s = s
     .replace(/^["'“”‘’\s•·\-–—:|,.!]+/, '')
-    .replace(/["'“”‘’\s•·\-–—:|,]+$/, '')
+    .replace(/["'“”‘’\s•·\-–—:|,!]+$/, '')
     .replace(/\.+$/, '')
     .replace(/\s+/g, ' ')
     .trim();

@@ -780,6 +780,109 @@ const CAPTION_ING_HEADER_RE =
 const CAPTION_STEP_HEADER_RE =
   /^(?:instructions?|directions?|method|steps?|how (?:to|i) make(?:\s+(?:it|this|these|them))?|the method|here(?:'s| is) how (?:to|i) make(?:\s+(?:it|this))?|preparation|to make|to assemble)\s*:?\s*$/i;
 
+const FALLBACK_TITLE_SMALL_WORDS = new Set(['a', 'an', 'and', 'as', 'at', 'by', 'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with']);
+const FALLBACK_TITLE_GENERIC_DISHES = new Set([
+  'it', 'this', 'that', 'one', 'them', 'some', 'something', 'dinner', 'lunch', 'breakfast',
+  'snack', 'meal', 'food', 'dish', 'recipe', 'easy recipe', 'quick dinner', 'delicious recipe',
+  'video', 'reel', 'thing', 'stuff', 'here', 'now', 'home', 'scratch', 'way',
+]);
+const GENERIC_HASHTAGS = new Set([
+  'recipe', 'recipes', 'easyrecipe', 'easyrecipes', 'quickrecipe', 'quickrecipes',
+  'food', 'foodie', 'foodtok', 'instafood', 'cooking', 'cook', 'baking', 'bake',
+  'dinner', 'lunch', 'breakfast', 'snack', 'snacks', 'meal', 'meals', 'mealprep',
+  'healthy', 'healthyfood', 'healthyrecipes', 'highprotein', 'lowcarb', 'keto',
+  'vegan', 'vegetarian', 'glutenfree', 'homemade', 'viral', 'viralrecipe', 'fyp',
+  'foryou', 'foryoupage', 'explore', 'reels', 'reel', 'instagram', 'shorts',
+  'yummy', 'yum', 'delicious', 'tasty', 'recipeoftheday', 'weeknightdinner', 'comfortfood',
+]);
+
+function toTitleCasePhrase(phrase: string): string {
+  return phrase
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word, idx) => {
+      if (idx > 0 && FALLBACK_TITLE_SMALL_WORDS.has(word)) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(' ');
+}
+
+function inferFallbackTitle(sources: {
+  captionText?: string;
+  description?: string;
+  ocrText?: string;
+  transcriptText?: string;
+}): string {
+  const candidatesText = [sources.description, sources.captionText, sources.transcriptText, sources.ocrText]
+    .filter(Boolean)
+    .join('\n');
+  if (!candidatesText.trim()) return '';
+
+  const introPatterns: RegExp[] = [
+    /\b(?:get|grab|try|make)\s+(?:my|the|this)\s+([a-zA-Z][a-zA-Z\s'-]{2,42}?)\s+recipe\b/i,
+    /\b(?:let['’]?s\s+make|we(?:'re|\s+are)\s+making|i(?:'m|\s+am)\s+making|today\s+(?:we(?:'re|\s+are)|i(?:'m|\s+am))\s+making|how\s+to\s+make|here(?:'s|\s+is)\s+(?:how\s+(?:to|i)\s+make|my|the|a|this))\s+(?:an?|some|this|my|the|our)?\s*([a-zA-Z][a-zA-Z\s'-]{2,42}?)(?=\s+(?:recipe|with|in|for|that|because|using|ready|at\s+home|from\s+scratch)\b|[.,!?;:\n]|$)/i,
+    /\bthis\s+([a-zA-Z][a-zA-Z\s'-]{2,36}?)\s+(?:is\s+(?:so|the|my|super|crazy|insanely|literally|seriously|absolutely)|tastes?\s+(?:so|just|like))\b/i,
+  ];
+
+  for (const re of introPatterns) {
+    const match = candidatesText.match(re);
+    if (!match || !match[1]) continue;
+    const rawPhrase = match[1].replace(/^(?:a|an|the|my|this|some|our|favorite|favourite|easy|best|viral|quick|homemade)\s+/i, '').trim();
+    const cleaned = cleanRecipeTitle(rawPhrase);
+    const words = cleaned.split(/\s+/).filter(Boolean);
+    if (
+      cleaned &&
+      words.length >= 1 &&
+      words.length <= 6 &&
+      !FALLBACK_TITLE_GENERIC_DISHES.has(cleaned.toLowerCase()) &&
+      !looksLikeMeasuredIngredient(cleaned) &&
+      !isNonIngredientMetaLine(cleaned) &&
+      !isLikelyOcrGibberish(cleaned)
+    ) {
+      return toTitleCasePhrase(cleaned);
+    }
+  }
+
+  // Fallback B: Match a recipe hashtag (e.g. #pickledip) to exact spaced words present in caption/OCR/transcript
+  const captionHashtags = Array.from((sources.captionText || '').matchAll(/#([a-zA-Z]{5,32})/g))
+    .map((m) => m[1].toLowerCase())
+    .filter((tag) => !GENERIC_HASHTAGS.has(tag));
+
+  if (captionHashtags.length > 0) {
+    const searchLines = candidatesText.split(/\n+/);
+    for (const tag of captionHashtags) {
+      for (const line of searchLines) {
+        if (line.trim().startsWith('#')) continue;
+        const words = line
+          .replace(/#[a-zA-Z0-9_]+/g, ' ')
+          .match(/[a-zA-Z]+/g) || [];
+        for (let i = 0; i < words.length; i += 1) {
+          let joined = '';
+          for (let j = i; j < Math.min(i + 4, words.length); j += 1) {
+            joined += words[j].toLowerCase();
+            if (joined === tag && j > i) {
+              const phrase = words.slice(i, j + 1).join(' ');
+              const cleaned = cleanRecipeTitle(phrase);
+              if (
+                cleaned &&
+                !FALLBACK_TITLE_GENERIC_DISHES.has(cleaned.toLowerCase()) &&
+                !looksLikeMeasuredIngredient(cleaned) &&
+                !isNonIngredientMetaLine(cleaned)
+              ) {
+                return toTitleCasePhrase(cleaned);
+              }
+            }
+            if (joined.length >= tag.length) break;
+          }
+        }
+      }
+    }
+  }
+
+  return '';
+}
+
 // --- Deterministic Caption / OCR Text -> Recipe Draft Parser (0 tokens) ---
 export function parseCaptionToRecipe(
   rawText: string,
@@ -1291,6 +1394,13 @@ export function parseCaptionToRecipe(
     tags.push('One Pan');
   }
 
+  if (!detectedTitle) {
+    detectedTitle = inferFallbackTitle({
+      captionText: rawText,
+      description: detectedDescription,
+    });
+  }
+
   return {
     title: detectedTitle || 'Untitled Reel Recipe',
     description: detectedDescription,
@@ -1767,7 +1877,7 @@ export function mergeRecipeSources(input: {
         line.length <= 70 &&
         alphaWords.length >= 2 &&
         alphaWords.every((w) => w.length >= 2) &&
-        !/[.!?,]$/.test(line)
+        !/[.,?]$/.test(line)
       ) {
         const cleanedOcrTitle = cleanRecipeTitle(line);
         if (cleanedOcrTitle && !isNonIngredientMetaLine(cleanedOcrTitle) && !looksLikeMeasuredIngredient(cleanedOcrTitle)) {
@@ -1917,8 +2027,19 @@ export function mergeRecipeSources(input: {
       ? transcriptSteps
       : ocrSteps;
 
-  const finalTitle = pickCleanTitle(input.title, captionParsed?.title, ocrTitleCandidate);
+  let finalTitle = pickCleanTitle(input.title, captionParsed?.title, ocrTitleCandidate);
   const finalDescription = captionParsed?.description || ocrDescriptionCandidate || '';
+  if (finalTitle === 'Untitled Reel Recipe') {
+    const inferred = inferFallbackTitle({
+      captionText,
+      description: finalDescription,
+      ocrText,
+      transcriptText,
+    });
+    if (inferred) {
+      finalTitle = inferred;
+    }
+  }
   const finalTags = captionParsed?.tags ? [...captionParsed.tags] : [];
 
   const draft: RecipeDraft = {
