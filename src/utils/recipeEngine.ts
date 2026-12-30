@@ -442,6 +442,8 @@ export function parseSingleIngredientLine(rawLine: string): Ingredient | null {
   );
   if (!cleaned || cleaned.length < 2) return null;
   if (isNonIngredientMetaLine(cleaned)) return null;
+  // Reject standalone section labels ending in ":" (e.g. "RECIPE:", "SAUCE:", "TOPPINGS:")
+  if (/^[a-zA-Z][a-zA-Z\s'-]{1,28}:\s*$/.test(cleaned)) return null;
   const singularWhole = matchSingularWholeFood(cleaned);
   if (singularWhole) return singularWhole;
   if (isLikelyOcrGibberish(cleaned)) return null;
@@ -745,6 +747,7 @@ function isNonIngredientMetaLine(raw: string): boolean {
   if (/^(?:print(?:\s+recipe)?|save(?:\s+recipe)?|jump to recipe|pin(?:\s+recipe)?|share|rate this recipe|scale|us customary|metric|1x|2x|3x)$/i.test(lower)) {
     return true;
   }
+  if (/^(?:(?:full|the)\s+)?recipes?\s*:?\s*$/i.test(line)) return true;
 
   return false;
 }
@@ -821,6 +824,7 @@ function inferFallbackTitle(sources: {
 
   const introPatterns: RegExp[] = [
     /\b(?:get|grab|try|make)\s+(?:my|the|this)\s+([a-zA-Z][a-zA-Z\s'-]{2,42}?)\s+recipe\b/i,
+    /\b(?:is|are|was)\s+(?:making|cooking|baking|whipping\s+up|sharing)\s+(?:an?|some|this|my|her|his|their|the|our)?\s*([a-zA-Z][a-zA-Z\s'-]{2,42}?)(?=\s+(?:recipe|with|in|for|that|and|because|using|ready|at\s+home|from\s+scratch)\b|[.,!?;:\n]|$)/i,
     /\b(?:let['’]?s\s+make|we(?:'re|\s+are)\s+making|i(?:'m|\s+am)\s+making|today\s+(?:we(?:'re|\s+are)|i(?:'m|\s+am))\s+making|how\s+to\s+make|here(?:'s|\s+is)\s+(?:how\s+(?:to|i)\s+make|my|the|a|this))\s+(?:an?|some|this|my|the|our)?\s*([a-zA-Z][a-zA-Z\s'-]{2,42}?)(?=\s+(?:recipe|with|in|for|that|because|using|ready|at\s+home|from\s+scratch)\b|[.,!?;:\n]|$)/i,
     /\bthis\s+([a-zA-Z][a-zA-Z\s'-]{2,36}?)\s+(?:is\s+(?:so|the|my|super|crazy|insanely|literally|seriously|absolutely)|tastes?\s+(?:so|just|like))\b/i,
   ];
@@ -934,6 +938,8 @@ export function parseCaptionToRecipe(
 
   for (const line of lines) {
     if (ignorePromoRegex.test(line)) continue;
+    // Skip standalone URL lines (e.g. "https://thefeedfeed.com/...") so they never become steps or ingredients
+    if (/^(?:https?:\/\/|www\.)\S+$/i.test(line)) continue;
 
     // Handle multi-line Print Recipe labels (e.g. "Prep Time" / "15 minutes" or "Prep Time" / "15" / "minutes")
     if (pendingMeta) {
@@ -1071,6 +1077,12 @@ export function parseCaptionToRecipe(
     }
     if (ignoreSectionHeaderRegex.test(line)) {
       mode = 'ignore';
+      continue;
+    }
+    if (/^(?:(?:full|the)\s+)?recipes?\s*:\s*$/i.test(line)) {
+      if (mode === 'ingredients' && ingLines.length > 0) {
+        mode = 'steps';
+      }
       continue;
     }
 
@@ -2031,7 +2043,7 @@ export function mergeRecipeSources(input: {
   const finalDescription = captionParsed?.description || ocrDescriptionCandidate || '';
   if (finalTitle === 'Untitled Reel Recipe') {
     const inferred = inferFallbackTitle({
-      captionText,
+      captionText: [input.title, captionText].filter(Boolean).join('\n'),
       description: finalDescription,
       ocrText,
       transcriptText,

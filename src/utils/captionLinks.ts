@@ -299,6 +299,17 @@ export function cleanRecipeTitle(raw: string): string {
   // Preserve dish name when a leading CTA precedes a separator (e.g. "Get the recipe below: Pickle Dip")
   s = s.replace(LEADING_CTA_PREFIX_RE, '').trim();
 
+  // Extract dish name from social intro lines like "It's #trendingtuesday and @creator is making Pickle Dip, the perfect ..."
+  if (/@[a-zA-Z0-9._]+\s+(?:is|are|was)\s+(?:making|cooking|baking|whipping\s+up|sharing)\s+/i.test(s)) {
+    s = s
+      .replace(
+        /^.*?@[a-zA-Z0-9._]+\s+(?:is|are|was)\s+(?:making|cooking|baking|whipping\s+up|sharing)\s+(?:an?|some|this|my|her|his|their|the|our)?\s*/i,
+        ''
+      )
+      .replace(/[,;|•·\-–—]\s+(?:the|a|an|my|our)\s+(?:perfect|ultimate|best|easy|easiest|quick|classic|most\s+delicious)\b.*$/i, '')
+      .trim();
+  }
+
   // Reject ingredient lines (e.g. "1 cup plain greek yogurt"), section headers, and "to taste" lines
   if (
     NON_TITLE_MEASURED_INGREDIENT_RE.test(s) ||
