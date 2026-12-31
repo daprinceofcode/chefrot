@@ -187,6 +187,9 @@ export function getIngredientEmoji(itemName: string, aisle?: Aisle): string {
 // --- Clean OCR edge noise & reject gibberish / spoken narration lines ---
 export function cleanOcrLine(raw: string): string {
   return raw
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF\u00AD]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\uFF1A/g, ':')
     .replace(/^[\s•·\-–—*◦▪▸►✓✔□☐)\]}\\|/_~`'^.,;:!+]+/, '')
     .replace(/[\s(\[{\\|/_~`'^]+$/, '')
     .replace(/\s+/g, ' ')
@@ -442,8 +445,10 @@ export function parseSingleIngredientLine(rawLine: string): Ingredient | null {
   );
   if (!cleaned || cleaned.length < 2) return null;
   if (isNonIngredientMetaLine(cleaned)) return null;
-  // Reject standalone section labels ending in ":" (e.g. "RECIPE:", "SAUCE:", "TOPPINGS:")
-  if (/^[a-zA-Z][a-zA-Z\s'-]{1,28}:\s*$/.test(cleaned)) return null;
+  // Reject standalone or quoted/markdown section labels ending in ":" (e.g. "RECIPE:", "‘RECIPE:’", "**RECIPE:**", "SAUCE:")
+  const strippedLabel = cleaned.replace(/^["'“”‘’*_\s]+|["'“”‘’*_\s]+$/g, '');
+  if (/^[a-zA-Z][a-zA-Z\s'-]{1,28}:\s*$/.test(strippedLabel)) return null;
+  if (/^(?:(?:full|the)\s+)?recipes?\s*(?::|$)/i.test(strippedLabel)) return null;
   const singularWhole = matchSingularWholeFood(cleaned);
   if (singularWhole) return singularWhole;
   if (isLikelyOcrGibberish(cleaned)) return null;
@@ -747,7 +752,11 @@ function isNonIngredientMetaLine(raw: string): boolean {
   if (/^(?:print(?:\s+recipe)?|save(?:\s+recipe)?|jump to recipe|pin(?:\s+recipe)?|share|rate this recipe|scale|us customary|metric|1x|2x|3x)$/i.test(lower)) {
     return true;
   }
-  if (/^(?:(?:full|the)\s+)?recipes?\s*:?\s*$/i.test(line)) return true;
+  const normalizedLabel = line
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF\u00AD]/g, '')
+    .replace(/\uFF1A/g, ':')
+    .replace(/^["'“”‘’*_\s]+|["'“”‘’*_\s]+$/g, '');
+  if (/^(?:(?:full|the)\s+)?recipes?\s*(?::|$)/i.test(normalizedLabel)) return true;
 
   return false;
 }
@@ -901,6 +910,9 @@ export function parseCaptionToRecipe(
   }
 ): RecipeDraft {
   const lines = rawText
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF\u00AD]/g, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\uFF1A/g, ':')
     .replace(/\r\n/g, '\n')
     .split('\n')
     .map((l) => l.trim())
@@ -1079,8 +1091,13 @@ export function parseCaptionToRecipe(
       mode = 'ignore';
       continue;
     }
-    if (/^(?:(?:full|the)\s+)?recipes?\s*:\s*$/i.test(line)) {
-      if (mode === 'ingredients' && ingLines.length > 0) {
+    const recipeHeaderMatch = line.match(/^["'“”‘’*_\s]*(?:(?:full|the)\s+)?recipes?\s*:\s*(.*)$/i);
+    if (recipeHeaderMatch) {
+      const rest = recipeHeaderMatch[1].replace(/["'“”‘’*_]+$/, '').trim();
+      if (rest) {
+        mode = 'steps';
+        stepLines.push(rest);
+      } else if (mode === 'ingredients' && ingLines.length > 0) {
         mode = 'steps';
       }
       continue;
@@ -2014,6 +2031,13 @@ export function mergeRecipeSources(input: {
       ingredientSource = 'transcript';
     }
   }
+
+  finalIngredients = finalIngredients.filter(
+    (ing) =>
+      !isNonIngredientMetaLine(ing.item) &&
+      !/^(?:(?:full|the)\s+)?recipes?\s*(?::|$)/i.test(ing.item.trim()) &&
+      !/^[a-zA-Z][a-zA-Z\s'-]{1,28}:\s*$/.test(ing.item.trim())
+  );
 
   const pickCleanTitle = (...candidates: Array<string | undefined>): string => {
     for (const c of candidates) {
